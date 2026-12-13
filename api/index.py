@@ -63,6 +63,9 @@ class Employee(Base):
     name = Column(String, unique=True, nullable=False)
     basic_salary = Column(Numeric(10, 2), default=0.00)
     initial_loan_debt = Column(Numeric(10, 2), default=0.00)
+    shift = Column(String, default="")
+    night_washes = Column(Integer, default=0)
+    night_bonus = Column(Numeric(10, 2), default=0.00)
     is_active = Column(Boolean, default=True)
 
 class ExpenseCategory(Base):
@@ -145,6 +148,7 @@ class PayrollBonus(Base):
     month_key = Column(String, nullable=False)
     employee_name = Column(String, nullable=False)
     manual_bonus = Column(Numeric(10, 2), default=0.00)
+    night_washes = Column(Integer, default=0)
     notes = Column(String, nullable=True)
 
 class Purchase(Base):
@@ -195,10 +199,14 @@ def ensure_tables():
         alter_stmts = [
             "ALTER TABLE business_days ADD COLUMN IF NOT EXISTS is_manual_opening BOOLEAN DEFAULT FALSE;",
             "ALTER TABLE employees ADD COLUMN IF NOT EXISTS initial_loan_debt NUMERIC(10, 2) DEFAULT 0.00;",
+            "ALTER TABLE employees ADD COLUMN IF NOT EXISTS shift VARCHAR DEFAULT '';",
+            "ALTER TABLE employees ADD COLUMN IF NOT EXISTS night_washes INTEGER DEFAULT 0;",
+            "ALTER TABLE employees ADD COLUMN IF NOT EXISTS night_bonus NUMERIC(10, 2) DEFAULT 0.00;",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS area VARCHAR;",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS service_type VARCHAR DEFAULT 'غسيل خارجي فقط';",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS appointment_time VARCHAR;",
-            "ALTER TABLE penalties ADD COLUMN IF NOT EXISTS entry_type VARCHAR DEFAULT 'خصم';"
+            "ALTER TABLE penalties ADD COLUMN IF NOT EXISTS entry_type VARCHAR DEFAULT 'خصم';",
+            "ALTER TABLE payroll_bonuses ADD COLUMN IF NOT EXISTS night_washes INTEGER DEFAULT 0;"
         ]
         with engine.connect() as conn:
             for stmt in alter_stmts:
@@ -210,6 +218,26 @@ def ensure_tables():
                         conn.rollback()
                     except Exception:
                         pass
+        # Seed default category tables once if empty
+        db = SessionLocal()
+        try:
+            seeded = db.query(AppSetting).filter(AppSetting.key == "categories_seeded").first()
+            if not seeded:
+                if db.query(ExpenseCategory).count() == 0:
+                    for c in ["سحوبات من المرتب", "سلفة", "باقة", "بنزين", "خامات", "صيانة موتسيكلات", "صيانة معدات", "مشتريات للسكن"]:
+                        db.add(ExpenseCategory(name=c))
+                if db.query(PurchaseCategory).count() == 0:
+                    for c in ["شامبو وفوط", "صيانة ماكينات", "قطع غيار", "مشتريات عدد"]:
+                        db.add(PurchaseCategory(name=c))
+                if db.query(AdminExpenseCategory).count() == 0:
+                    for c in ["إيجار مقر", "محامي ومستشار قانوني", "تجديد رخص وسجلات", "شراء أصول وموتوسيكلات"]:
+                        db.add(AdminExpenseCategory(name=c))
+                db.add(AppSetting(key="categories_seeded", value="1"))
+                db.commit()
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
         _tables_checked = True
     except Exception as e:
         print("ensure_tables notice:", e)
@@ -446,6 +474,7 @@ class ManualBonusIn(BaseModel):
     month_key: str
     employee_name: str
     manual_bonus: float = 0.0
+    night_washes: Optional[int] = None
     notes: Optional[str] = ""
 
 # ==================== 6. ENDPOINTS ====================
@@ -453,23 +482,22 @@ class ManualBonusIn(BaseModel):
 @app.get("/api/meta")
 def get_meta(db: Session = Depends(get_db)):
     try:
-        raw_emps = db.query(Employee).filter(Employee.is_active == True).all()
+        raw_emps = db.query(Employee).filter(Employee.is_active == True).order_by(Employee.id.asc()).all()
         emps = []
         for e in raw_emps:
             emps.append({
                 "id": e.id, 
                 "name": e.name, 
                 "salary": round_money(e.basic_salary),
-                "initial_loan_debt": round_money(getattr(e, 'initial_loan_debt', 0))
+                "initial_loan_debt": round_money(getattr(e, 'initial_loan_debt', 0)),
+                "shift": getattr(e, 'shift', "") or "",
+                "night_washes": int(getattr(e, 'night_washes', 0) or 0),
+                "night_bonus": round_money(getattr(e, 'night_bonus', 0))
             })
         
         cats = [c.name for c in db.query(ExpenseCategory).filter(ExpenseCategory.is_active == True).all()]
         p_cats = [c.name for c in db.query(PurchaseCategory).filter(PurchaseCategory.is_active == True).all()]
         a_cats = [c.name for c in db.query(AdminExpenseCategory).filter(AdminExpenseCategory.is_active == True).all()]
-        
-        if not cats: cats = ["سحوبات من المرتب", "سلفة", "باقة", "بنزين", "خامات", "صيانة موتسيكلات", "صيانة معدات", "مشتريات للسكن"]
-        if not p_cats: p_cats = ["شامبو وفوط", "صيانة ماكينات", "قطع غيار", "مشتريات عدد"]
-        if not a_cats: a_cats = ["إيجار مقر", "محامي ومستشار قانوني", "تجديد رخص وسجلات", "شراء أصول وموتوسيكلات"]
 
         settings = get_bonus_rates(db)
 
@@ -1015,8 +1043,25 @@ def delete_admin_expense(item_id: int, db: Session = Depends(get_db)):
     return {"status": "ok"}
 
 @app.get("/api/leaves")
-def get_leaves(db: Session = Depends(get_db)):
-    return [{"id": l.id, "date": l.leave_date.strftime("%Y-%m-%d"), "employee": l.employee_name, "leave_type": l.leave_type, "notes": l.notes or ""} for l in db.query(Leave).order_by(Leave.leave_date.desc()).all()]
+def get_leaves(start_date: Optional[str] = None, end_date: Optional[str] = None, db: Session = Depends(get_db)):
+    q = db.query(Leave).order_by(Leave.leave_date.desc(), Leave.id.desc())
+    if start_date and end_date:
+        s_d = datetime.strptime(start_date, "%Y-%m-%d").date()
+        e_d = datetime.strptime(end_date, "%Y-%m-%d").date()
+        q = q.filter(Leave.leave_date >= s_d, Leave.leave_date <= e_d)
+    return [{"id": l.id, "date": l.leave_date.strftime("%Y-%m-%d"), "employee": l.employee_name, "leave_type": l.leave_type, "notes": l.notes or ""} for l in q.all()]
+
+@app.delete("/api/archive/cleanup")
+def cleanup_old_archive(target: str, before_date: str, db: Session = Depends(get_db)):
+    b_d = datetime.strptime(before_date, "%Y-%m-%d").date()
+    deleted_penalties = 0
+    deleted_leaves = 0
+    if target in ["penalties", "all"]:
+        deleted_penalties = db.query(Penalty).filter(Penalty.penalty_date < b_d).delete()
+    if target in ["leaves", "all"]:
+        deleted_leaves = db.query(Leave).filter(Leave.leave_date < b_d).delete()
+    db.commit()
+    return {"status": "ok", "deleted_penalties": deleted_penalties, "deleted_leaves": deleted_leaves}
 
 @app.post("/api/leaves")
 def add_leave(payload: LeaveIn, db: Session = Depends(get_db)):
@@ -1102,14 +1147,23 @@ def set_manual_bonus(payload: ManualBonusIn, db: Session = Depends(get_db)):
     ).first()
     if existing:
         existing.manual_bonus = round_money(payload.manual_bonus)
+        if payload.night_washes is not None:
+            existing.night_washes = int(payload.night_washes)
         existing.notes = payload.notes or ""
     else:
         db.add(PayrollBonus(
             month_key=mk,
             employee_name=emp_name,
             manual_bonus=round_money(payload.manual_bonus),
+            night_washes=int(payload.night_washes or 0),
             notes=payload.notes or ""
         ))
+    # Sync Employee night fields if current month and employee is night shift
+    emp = db.query(Employee).filter(Employee.name == emp_name).first()
+    if emp and (getattr(emp, 'shift', "") or "") == "مسائي":
+        emp.night_bonus = round_money(payload.manual_bonus)
+        if payload.night_washes is not None:
+            emp.night_washes = int(payload.night_washes)
     db.commit()
     return {"status": "ok", "manual_bonus": round_money(payload.manual_bonus)}
 
@@ -1120,7 +1174,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
         e_d = datetime.strptime(end_date, "%Y-%m-%d").date()
         month_key = e_d.strftime("%Y-%m")
         
-        employees = db.query(Employee).filter(Employee.is_active == True).all()
+        employees = db.query(Employee).filter(Employee.is_active == True).order_by(Employee.id.asc()).all()
         expenses = db.query(Expense).filter(Expense.expense_date >= s_d, Expense.expense_date <= e_d).all()
         penalties = db.query(Penalty).filter(Penalty.penalty_date >= s_d, Penalty.penalty_date <= e_d).all()
         leaves = db.query(Leave).filter(Leave.leave_date >= s_d, Leave.leave_date <= e_d).all()
@@ -1129,7 +1183,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
         
         bonus_rates = get_bonus_rates(db)
         manual_bonuses = db.query(PayrollBonus).filter(PayrollBonus.month_key == month_key).all()
-        manual_bonus_map = {mb.employee_name: round_money(mb.manual_bonus) for mb in manual_bonuses}
+        manual_bonus_map = {mb.employee_name: mb for mb in manual_bonuses}
         
         all_loans = db.query(Expense).filter(Expense.expense_type == "سلفة").order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
         all_loan_settlements = db.query(Settlement).filter(Settlement.entity_type == "employee").order_by(Settlement.settlement_date.desc(), Settlement.id.desc()).all()
@@ -1139,6 +1193,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
         for emp in employees:
             b_salary = float(emp.basic_salary or 0)
             daily_rate = b_salary / 30.0 if b_salary > 0 else 0
+            emp_shift = getattr(emp, 'shift', "") or ""
 
             emp_draws = sum([float(e.amount) for e in expenses if e.person_entity == emp.name and e.expense_type == "سحوبات من المرتب"])
             emp_penalties = sum([float(p.amount) for p in penalties if p.employee_name == emp.name and (getattr(p, 'entry_type', None) or 'خصم') == 'خصم'])
@@ -1156,11 +1211,25 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
                 elif cat == "ext_only":
                     ext_only_washes += 1
 
-            auto_bonus = round_money(
-                ext_only_washes * bonus_rates["bonus_exterior_only"]
-                + ext_int_washes * bonus_rates["bonus_exterior_interior"]
-            )
-            manual_bonus = manual_bonus_map.get(emp.name, 0.0)
+            mb_row = manual_bonus_map.get(emp.name)
+
+            if emp_shift == "صباحي":
+                auto_bonus = round_money(
+                    ext_only_washes * bonus_rates["bonus_exterior_only"]
+                    + ext_int_washes * bonus_rates["bonus_exterior_interior"]
+                )
+                manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0.0
+                night_washes = 0
+            elif emp_shift == "مسائي":
+                auto_bonus = 0.0
+                night_washes = int(mb_row.night_washes) if (mb_row and getattr(mb_row, 'night_washes', 0)) else int(getattr(emp, 'night_washes', 0) or 0)
+                manual_bonus = round_money(mb_row.manual_bonus) if mb_row else round_money(getattr(emp, 'night_bonus', 0))
+            else:
+                auto_bonus = 0.0
+                night_washes = 0
+                manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0.0
+
+            total_bonus = round_money(auto_bonus + manual_bonus)
 
             init_loan = float(getattr(emp, 'initial_loan_debt', 0) or 0)
             emp_all_loans = [e for e in all_loans if e.person_entity == emp.name]
@@ -1172,7 +1241,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
             this_month_settled = sum([float(s.amount) for s in settlements if s.name == emp.name])
 
             total_deductions_this_month = emp_draws + emp_penalties + unpaid_deduction + this_month_settled
-            net_salary = max(0.0, b_salary + auto_bonus + manual_bonus + emp_rewards - total_deductions_this_month)
+            net_salary = max(0.0, b_salary + total_bonus + emp_rewards - total_deductions_this_month)
 
             draw_ratio = (total_deductions_this_month / b_salary * 100) if b_salary > 0 else 0
             status_color = "green" if draw_ratio <= 35 else ("yellow" if draw_ratio <= 65 else "red")
@@ -1201,6 +1270,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
 
             advances_overview.append({
                 "name": emp.name, 
+                "shift": emp_shift,
                 "basic_salary": round_money(b_salary), 
                 "initial_loan_debt": round_money(init_loan),
                 "new_loans_total": round_money(new_loans_ever),
@@ -1219,7 +1289,8 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
             })
 
             payroll_table.append({
-                "name": emp.name, 
+                "name": emp.name,
+                "shift": emp_shift,
                 "basic_salary": round_money(b_salary), 
                 "draws": round_money(emp_draws), 
                 "loan_installment": round_money(this_month_settled), 
@@ -1229,8 +1300,10 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
                 "unpaid_deduction": round_money(unpaid_deduction),
                 "ext_only_washes": ext_only_washes,
                 "ext_int_washes": ext_int_washes,
+                "night_washes": night_washes,
                 "auto_bonus": round_money(auto_bonus),
                 "bonus": round_money(manual_bonus),
+                "total_bonus": total_bonus,
                 "total_deductions": round_money(total_deductions_this_month), 
                 "net_salary": round_money(net_salary)
             })
@@ -1238,12 +1311,14 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
         total_all_loans_debt = sum([a["total_loan_debt"] for a in advances_overview])
         total_all_monthly_draws = sum([a["monthly_draws"] for a in advances_overview])
         total_all_installments = sum([a["loan_installment"] for a in advances_overview])
+        total_net_payroll = sum([p["net_salary"] for p in payroll_table])
 
         return {
             "month_key": month_key,
             "bonus_rates": bonus_rates,
             "advances_overview": advances_overview, 
             "payroll_table": payroll_table,
+            "total_net_payroll": round_money(total_net_payroll),
             "loans_summary": {
                 "total_outstanding_loans": round_money(total_all_loans_debt),
                 "total_monthly_draws": round_money(total_all_monthly_draws),
@@ -1251,7 +1326,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
             }
         }
     except Exception as e:
-        return {"month_key": "", "bonus_rates": {"bonus_exterior_only": 0, "bonus_exterior_interior": 0}, "advances_overview": [], "payroll_table": [], "loans_summary": {"total_outstanding_loans": 0, "total_monthly_draws": 0, "total_monthly_installments": 0}}
+        return {"month_key": "", "bonus_rates": {"bonus_exterior_only": 0, "bonus_exterior_interior": 0}, "advances_overview": [], "payroll_table": [], "total_net_payroll": 0, "loans_summary": {"total_outstanding_loans": 0, "total_monthly_draws": 0, "total_monthly_installments": 0}}
 
 @app.post("/api/settlements")
 def add_settlement(payload: SettlementIn, db: Session = Depends(get_db)):
@@ -1267,6 +1342,70 @@ def delete_settlement(item_id: int, db: Session = Depends(get_db)):
     return {"status": "ok"}
 
 # ==================== تقارير تفصيلية شاملة ====================
+
+@app.get("/api/daily-report")
+def get_daily_report(date_str: str, db: Session = Depends(get_db)):
+    try:
+        t_d = datetime.strptime(date_str, "%Y-%m-%d").date()
+        summary = get_day_summary(date_str, db)
+        orders = db.query(Order).filter(Order.booking_date == t_d).order_by(Order.id.asc()).all()
+        expenses = db.query(Expense).filter(Expense.expense_date == t_d).order_by(Expense.id.asc()).all()
+        purchases = db.query(Purchase).filter(Purchase.purchase_date == t_d).order_by(Purchase.id.asc()).all()
+
+        done_orders = [o for o in orders if o.status == "done"]
+        pending_orders = [o for o in orders if o.status == "pending"]
+        cancel_orders = [o for o in orders if o.status == "cancel"]
+        collected_orders = [o for o in done_orders if o.is_collected]
+        pending_coll_orders = [o for o in done_orders if not o.is_collected]
+
+        return {
+            "date": date_str,
+            "day": summary.get("day", {}),
+            "revenue": summary.get("revenue", {}),
+            "orders_summary": {
+                "total": len(orders),
+                "done": len(done_orders),
+                "pending": len(pending_orders),
+                "cancel": len(cancel_orders),
+                "collected_count": len(collected_orders),
+                "pending_collection_count": len(pending_coll_orders),
+                "pending_collection_amount": round_money(sum([float(o.price) for o in pending_coll_orders]))
+            },
+            "orders": [{
+                "id": o.id,
+                "date": o.booking_date.strftime("%Y-%m-%d"),
+                "customer_name": o.customer_name,
+                "customer_phone": o.customer_phone or "",
+                "area": getattr(o, 'area', None) or o.branch,
+                "branch": o.branch,
+                "service_type": getattr(o, 'service_type', None) or "غسيل خارجي فقط",
+                "wash_type": o.wash_type or "غسلة عادية",
+                "appointment_time": getattr(o, 'appointment_time', None) or "",
+                "assigned_employee": o.assigned_employee or "",
+                "price": round_money(o.price),
+                "payment_method": o.payment_method.value if o.payment_method else "None",
+                "status": o.status,
+                "is_collected": o.is_collected,
+                "notes": o.notes or ""
+            } for o in orders],
+            "expenses": [{
+                "id": e.id,
+                "branch": e.branch,
+                "person": e.person_entity,
+                "type": e.expense_type,
+                "amount": round_money(e.amount),
+                "notes": e.description or ""
+            } for e in expenses],
+            "purchases": [{
+                "id": p.id,
+                "branch": p.branch,
+                "category": p.category,
+                "amount": round_money(p.amount),
+                "notes": p.description or ""
+            } for p in purchases]
+        }
+    except Exception:
+        return {"date": date_str, "day": {}, "revenue": {}, "orders_summary": {}, "orders": [], "expenses": [], "purchases": []}
 
 @app.get("/api/company-bi")
 def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)):
@@ -1322,24 +1461,36 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
         total_rewards_period = sum([float(p.amount) for p in penalties if (getattr(p, 'entry_type', None) or 'خصم') != 'خصم'])
 
         manual_bonuses = db.query(PayrollBonus).filter(PayrollBonus.month_key == month_key).all()
-        total_manual_bonuses = sum([float(mb.manual_bonus or 0) for mb in manual_bonuses])
+        mb_map = {mb.employee_name: mb for mb in manual_bonuses}
 
-        employees = db.query(Employee).filter(Employee.is_active == True).all()
+        employees = db.query(Employee).filter(Employee.is_active == True).order_by(Employee.id.asc()).all()
+        emp_obj_map = {e.name: e for e in employees}
         total_salaries_base = sum([float(e.basic_salary or 0) for e in employees])
 
-        # Employee Performance Aggregation
-        emp_names = set([e.name for e in employees])
+        # Employee Performance Split by Shift
+        emp_names = list(emp_obj_map.keys())
         for o in all_orders:
             n = (o.assigned_employee or "").strip()
-            if n:
-                emp_names.add(n)
+            if n and n not in emp_obj_map:
+                emp_names.append(n)
+        emp_names = list(dict.fromkeys(emp_names))
 
+        morning_performance = []
+        night_performance = []
         employee_performance = []
         total_auto_bonuses = 0.0
+        total_manual_bonuses = 0.0
+
+        morning_done_sum = 0
+        night_washes_sum = 0
+
         for emp_name in emp_names:
+            emp_obj = emp_obj_map.get(emp_name)
+            emp_shift = (getattr(emp_obj, 'shift', "") or "") if emp_obj else ""
+            mb_row = mb_map.get(emp_name)
+
             e_orders = [o for o in all_orders if (o.assigned_employee or "").strip() == emp_name]
             e_done = [o for o in e_orders if o.status == "done"]
-            e_coll = [o for o in e_done if o.is_collected]
             e_cancel = [o for o in e_orders if o.status == "cancel"]
             e_pending = [o for o in e_orders if o.status == "pending"]
 
@@ -1352,37 +1503,49 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                 elif cat == "ext_only":
                     e_ext_only += 1
 
-            e_auto_bonus = round_money(
-                e_ext_only * bonus_rates["bonus_exterior_only"]
-                + e_ext_int * bonus_rates["bonus_exterior_interior"]
-            )
-            total_auto_bonuses += e_auto_bonus
-
-            e_cash = sum([float(o.price) for o in e_coll if o.payment_method == PaymentMethod.cash])
-            e_insta = sum([float(o.price) for o in e_coll if o.payment_method == PaymentMethod.insta])
-            e_collected_rev = e_cash + e_insta
-            e_done_rev = sum([float(o.price) for o in e_done])
-
-            if len(e_orders) > 0 or emp_name in [e.name for e in employees]:
-                employee_performance.append({
+            if emp_shift == "مسائي":
+                n_washes = int(mb_row.night_washes) if (mb_row and getattr(mb_row, 'night_washes', 0)) else int(getattr(emp_obj, 'night_washes', 0) or 0)
+                n_bonus = round_money(mb_row.manual_bonus) if mb_row else round_money(getattr(emp_obj, 'night_bonus', 0) if emp_obj else 0)
+                total_manual_bonuses += n_bonus
+                night_washes_sum += n_washes
+                night_performance.append({
                     "name": emp_name,
+                    "night_washes": n_washes,
+                    "bonus": n_bonus,
+                    "share_pct": 0.0
+                })
+            else:
+                e_auto_bonus = round_money(
+                    e_ext_only * bonus_rates["bonus_exterior_only"]
+                    + e_ext_int * bonus_rates["bonus_exterior_interior"]
+                ) if emp_shift == "صباحي" else 0.0
+                e_manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0.0
+                total_auto_bonuses += e_auto_bonus
+                total_manual_bonuses += e_manual_bonus
+                morning_done_sum += len(e_done)
+                row_data = {
+                    "name": emp_name,
+                    "shift": emp_shift or "غير محدد",
                     "total_orders": len(e_orders),
                     "done_orders": len(e_done),
-                    "collected_orders": len(e_coll),
                     "cancelled_orders": len(e_cancel),
                     "pending_orders": len(e_pending),
                     "ext_only_washes": e_ext_only,
                     "ext_int_washes": e_ext_int,
-                    "cash_revenue": round_money(e_cash),
-                    "insta_revenue": round_money(e_insta),
-                    "collected_revenue": round_money(e_collected_rev),
-                    "done_revenue": round_money(e_done_rev),
-                    "avg_ticket": round_money(e_done_rev / len(e_done)) if len(e_done) > 0 else 0,
-                    "auto_bonus": e_auto_bonus,
-                    "share_pct": round((len(e_done) / total_done_washes * 100), 1) if total_done_washes > 0 else 0
-                })
+                    "bonus": round_money(e_auto_bonus + e_manual_bonus),
+                    "share_pct": 0.0
+                }
+                if emp_shift == "صباحي" or len(e_orders) > 0:
+                    morning_performance.append(row_data)
+                employee_performance.append(row_data)
 
-        employee_performance.sort(key=lambda x: (x["done_orders"], x["done_revenue"]), reverse=True)
+        for m in morning_performance:
+            m["share_pct"] = round((m["done_orders"] / morning_done_sum * 100), 1) if morning_done_sum > 0 else 0.0
+        for n in night_performance:
+            n["share_pct"] = round((n["night_washes"] / night_washes_sum * 100), 1) if night_washes_sum > 0 else 0.0
+
+        morning_performance.sort(key=lambda x: (x["done_orders"], x["ext_int_washes"] + x["ext_only_washes"]), reverse=True)
+        night_performance.sort(key=lambda x: x["night_washes"], reverse=True)
 
         # Daily Trend
         daily_map = {}
@@ -1415,13 +1578,22 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
 
         total_bonuses_rewards = round_money(total_auto_bonuses + total_manual_bonuses + total_rewards_period)
         gross_operating_profit = total_rev - total_opex - total_purchases
-        net_company_profit = gross_operating_profit - total_salaries_base - total_bonuses_rewards - total_admin
+        total_expenses_all = round_money(total_opex + total_purchases + total_salaries_base + total_bonuses_rewards + total_admin)
+        net_company_profit = round_money(total_rev - total_expenses_all)
 
         cost_per_wash = round_money(total_opex / total_washes) if total_washes > 0 else 0
         profit_per_wash = round_money((total_rev / total_washes) - cost_per_wash) if total_washes > 0 else 0
         payroll_ratio = round((total_salaries_base / total_rev * 100), 1) if total_rev > 0 else 0
         cash_pct = round((cash_rev / total_rev * 100), 1) if total_rev > 0 else 0
         insta_pct = round((insta_rev / total_rev * 100), 1) if total_rev > 0 else 0
+        profit_margin = round((net_company_profit / total_rev * 100), 1) if total_rev > 0 else 0
+
+        categories_summary = [
+            {"label": "مصروفات التشغيل", "amount": round_money(total_opex)},
+            {"label": "المشتريات والصيانة", "amount": round_money(total_purchases)},
+            {"label": "الرواتب والبونص", "amount": round_money(total_salaries_base + total_bonuses_rewards)},
+            {"label": "المصروفات الإدارية", "amount": round_money(total_admin)}
+        ]
 
         all_outflows = {}
         for e in opex_items:
@@ -1439,7 +1611,7 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
         if total_salaries_base > 0:
             all_outflows["رواتب الموظفين الأساسية"] = total_salaries_base
         if total_bonuses_rewards > 0:
-            all_outflows["بونص الغسلات والمكافآت والإضافي"] = total_bonuses_rewards
+            all_outflows["البونص والمكافآت والإضافي"] = total_bonuses_rewards
         if total_loans_period > 0:
             all_outflows["سلف ممنوحة للموظفين"] = total_loans_period
         if total_draws_period > 0:
@@ -1475,6 +1647,7 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                 "pending_orders": len(pending_orders),
                 "ext_only_washes": ext_only_total,
                 "ext_int_washes": ext_int_total,
+                "night_washes_total": night_washes_sum,
                 "avg_order_value": round_money(total_rev / total_washes) if total_washes > 0 else 0,
                 "total_opex": round_money(total_opex), 
                 "total_purchases": round_money(total_purchases), 
@@ -1483,34 +1656,71 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                 "total_bonuses_rewards": total_bonuses_rewards,
                 "total_loans_given": round_money(total_loans_period),
                 "total_draws_given": round_money(total_draws_period),
+                "total_expenses_all": total_expenses_all,
                 "total_outflows": round_money(total_money_spent),
                 "gross_profit": round_money(gross_operating_profit),
-                "net_profit": round_money(net_company_profit), 
+                "net_profit": net_company_profit, 
+                "profit_margin": profit_margin,
                 "cost_per_wash": cost_per_wash, 
                 "profit_per_wash": profit_per_wash,
                 "payroll_ratio": payroll_ratio
             },
+            "morning_performance": morning_performance,
+            "night_performance": night_performance,
             "employee_performance": employee_performance,
+            "categories_summary": categories_summary,
             "daily_trend": daily_trend,
             "outflows_breakdown": outflows_list
         }
     except Exception as e:
-        return {"kpis": {}, "employee_performance": [], "daily_trend": [], "outflows_breakdown": []}
+        return {"kpis": {}, "morning_performance": [], "night_performance": [], "employee_performance": [], "categories_summary": [], "daily_trend": [], "outflows_breakdown": []}
 
 @app.post("/api/employees")
-def add_employee(name: str, salary: float = 0.0, initial_loan: float = 0.0, db: Session = Depends(get_db)):
-    if name.strip(): 
-        db.add(Employee(name=name.strip(), basic_salary=salary, initial_loan_debt=initial_loan))
+def add_employee(name: str, salary: float = 0.0, initial_loan: float = 0.0, shift: str = "", night_washes: int = 0, night_bonus: float = 0.0, db: Session = Depends(get_db)):
+    clean_name = name.strip()
+    if clean_name:
+        db.add(Employee(
+            name=clean_name,
+            basic_salary=salary,
+            initial_loan_debt=initial_loan,
+            shift=shift.strip(),
+            night_washes=night_washes,
+            night_bonus=night_bonus
+        ))
+        if shift.strip() == "مسائي" and (night_washes or night_bonus):
+            mk = date.today().strftime("%Y-%m")
+            db.add(PayrollBonus(month_key=mk, employee_name=clean_name, manual_bonus=round_money(night_bonus), night_washes=int(night_washes)))
         db.commit()
     return {"status": "ok"}
 
 @app.put("/api/employees/{emp_id}")
-def update_emp_salary(emp_id: int, salary: float, initial_loan: Optional[float] = None, db: Session = Depends(get_db)):
+def update_emp_salary(emp_id: int, salary: float, initial_loan: Optional[float] = None, shift: Optional[str] = None, night_washes: Optional[int] = None, night_bonus: Optional[float] = None, month_key: Optional[str] = None, db: Session = Depends(get_db)):
     emp = db.query(Employee).get(emp_id)
     if emp: 
         emp.basic_salary = salary
         if initial_loan is not None:
             emp.initial_loan_debt = initial_loan
+        if shift is not None:
+            emp.shift = shift.strip()
+        if night_washes is not None:
+            emp.night_washes = int(night_washes)
+        if night_bonus is not None:
+            emp.night_bonus = round_money(night_bonus)
+        if (emp.shift or "") == "مسائي" and (night_washes is not None or night_bonus is not None):
+            mk = (month_key or date.today().strftime("%Y-%m")).strip()[:7]
+            pb = db.query(PayrollBonus).filter(PayrollBonus.month_key == mk, PayrollBonus.employee_name == emp.name).first()
+            if pb:
+                if night_washes is not None:
+                    pb.night_washes = int(night_washes)
+                if night_bonus is not None:
+                    pb.manual_bonus = round_money(night_bonus)
+            else:
+                db.add(PayrollBonus(
+                    month_key=mk,
+                    employee_name=emp.name,
+                    manual_bonus=round_money(emp.night_bonus or 0),
+                    night_washes=int(emp.night_washes or 0)
+                ))
         db.commit()
     return {"status": "ok"}
 
@@ -1522,13 +1732,42 @@ def delete_employee(emp_id: int, db: Session = Depends(get_db)):
 
 @app.post("/api/categories")
 def add_category(name: str, db: Session = Depends(get_db)):
-    if name.strip(): 
-        db.add(ExpenseCategory(name=name.strip()))
+    clean = name.strip()
+    if clean and not db.query(ExpenseCategory).filter(ExpenseCategory.name == clean).first():
+        db.add(ExpenseCategory(name=clean))
         db.commit()
     return {"status": "ok"}
 
 @app.delete("/api/categories")
 def delete_category(name: str, db: Session = Depends(get_db)):
     db.query(ExpenseCategory).filter(ExpenseCategory.name == name).delete()
+    db.commit()
+    return {"status": "ok"}
+
+@app.post("/api/purchase-categories")
+def add_purchase_category(name: str, db: Session = Depends(get_db)):
+    clean = name.strip()
+    if clean and not db.query(PurchaseCategory).filter(PurchaseCategory.name == clean).first():
+        db.add(PurchaseCategory(name=clean))
+        db.commit()
+    return {"status": "ok"}
+
+@app.delete("/api/purchase-categories")
+def delete_purchase_category(name: str, db: Session = Depends(get_db)):
+    db.query(PurchaseCategory).filter(PurchaseCategory.name == name).delete()
+    db.commit()
+    return {"status": "ok"}
+
+@app.post("/api/admin-categories")
+def add_admin_category(name: str, db: Session = Depends(get_db)):
+    clean = name.strip()
+    if clean and not db.query(AdminExpenseCategory).filter(AdminExpenseCategory.name == clean).first():
+        db.add(AdminExpenseCategory(name=clean))
+        db.commit()
+    return {"status": "ok"}
+
+@app.delete("/api/admin-categories")
+def delete_admin_category(name: str, db: Session = Depends(get_db)):
+    db.query(AdminExpenseCategory).filter(AdminExpenseCategory.name == name).delete()
     db.commit()
     return {"status": "ok"}
