@@ -75,13 +75,16 @@
     </div>
   </header>
 
-  <!-- ================= UNIVERSAL NAVIGATION TABS (ظاهرة على الموبايل والتابلت واللابتوب بتمرير أفقي سلس) ================= -->
+  <!-- ================= UNIVERSAL NAVIGATION TABS ================= -->
   <div class="no-print flex overflow-x-auto whitespace-nowrap gap-1.5 mb-5 bg-white p-2 rounded-2xl border border-slate-200 shadow-sm">
     <button @click="switchTab('bookings')" :class="tabClass('bookings')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
       📋 الحجوزات
     </button>
     <button @click="switchTab('treasury')" :class="tabClass('treasury')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
       🏦 العهدة والمصروفات
+    </button>
+    <button @click="switchTab('revenues')" :class="tabClass('revenues')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
+      💵 الإيرادات
     </button>
     <button @click="switchTab('penalties')" :class="tabClass('penalties')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
       ⚠️ الخصومات والمكافآت
@@ -102,9 +105,6 @@
       🏛️ مصروفات إدارية
     </button>
     <button @click="switchTab('reports')" :class="tabClass('reports')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
-    <button @click="switchTab('revenues')" :class="tabClass('revenues')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
-      💵 الإيرادات
-    </button>
       📊 تقارير الشركة
     </button>
     <button @click="switchTab('settings')" :class="tabClass('settings')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
@@ -178,7 +178,7 @@
       </div>
     </div>
 
-    <!-- Bookings Table (مطابق لبيانات الشيت مع تحكم كامل) -->
+    <!-- Bookings Table -->
     <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div v-if="filteredBookings.length" class="overflow-x-auto">
         <table class="w-full text-right text-xs">
@@ -365,6 +365,96 @@
           <span class="text-2xl sm:text-3xl font-black text-orange-400">{{ formatNum(daySummary?.day?.remaining_treasury) }} <span class="text-xs font-bold text-orange-200">ج.م</span></span>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ================= 2.5 COMPANY REVENUES ================= -->
+  <div v-if="!loading && activeTab === 'revenues'" class="space-y-4">
+    <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm space-y-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h2 class="text-sm font-black text-slate-900">💵 إيرادات الشركة الإضافية (الاشتراكات والكيماوي)</h2>
+          <p class="text-xs text-slate-500">أضف أكثر من مبلغ دخل للشركة لتسمع أرقامها تلقائياً في التقارير الشاملة وصافي الربح.</p>
+        </div>
+        <div class="flex gap-2 flex-wrap">
+          <button @click="openRevenueModal" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow">+ إضافة إيراد جديد</button>
+          <button @click="exportToExcel(filteredRevenuesList, 'إيرادات_الشركة')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-3 py-2 rounded-xl transition">📥 Excel</button>
+        </div>
+      </div>
+
+      <!-- Summary KPI Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+        <div class="bg-sky-50 border border-sky-200 p-3 rounded-2xl text-center">
+          <span class="text-[11px] text-sky-800 font-bold block mb-1">☀️ اشتراكات الصبح</span>
+          <span class="text-lg font-black text-sky-700">{{ formatNum(revenuesTotals.morning_subs) }} ج.م</span>
+        </div>
+        <div class="bg-indigo-50 border border-indigo-200 p-3 rounded-2xl text-center">
+          <span class="text-[11px] text-indigo-800 font-bold block mb-1">🌙 اشتراكات بليل</span>
+          <span class="text-lg font-black text-indigo-700">{{ formatNum(revenuesTotals.night_subs) }} ج.م</span>
+        </div>
+        <div class="bg-teal-50 border border-teal-200 p-3 rounded-2xl text-center">
+          <span class="text-[11px] text-teal-800 font-bold block mb-1">🧪 غسالات كيماوي</span>
+          <span class="text-lg font-black text-teal-700">{{ formatNum(revenuesTotals.chemical) }} ج.م</span>
+        </div>
+        <div class="bg-emerald-600 text-white p-3 rounded-2xl text-center shadow-sm">
+          <span class="text-[11px] text-emerald-100 font-bold block mb-1">💰 الإجمالي المعروض</span>
+          <span class="text-lg font-black">{{ formatNum(revenuesTotals.total) }} ج.م</span>
+        </div>
+      </div>
+
+      <!-- Filters -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+        <select v-model="revenueFilterPeriod" @change="loadRevenues" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 outline-none">
+          <option value="all">📅 كل الفترات</option>
+          <option value="current">الشهر الحالي ({{ currentMonthLabel }})</option>
+          <option value="previous">الشهر السابق ({{ prevMonthLabel }})</option>
+        </select>
+        <select v-model="filterRevenueCategory" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 outline-none">
+          <option value="الكل">🏷️ كل مصادر الإيرادات</option>
+          <option value="اشتراكات الصبح">☀️ اشتراكات الصبح</option>
+          <option value="اشتراكات بليل">🌙 اشتراكات بليل</option>
+          <option value="غسالات كيماوي">🧪 غسالات كيماوي</option>
+        </select>
+        <input type="text" v-model="searchRevenueText" placeholder="🔍 بحث بالنوع أو البيان..." class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 outline-none">
+      </div>
+    </div>
+
+    <!-- Revenues Table -->
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div v-if="filteredRevenuesList.length" class="overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+            <tr>
+              <th class="py-3 px-3">التاريخ</th>
+              <th class="py-3 px-3">نوع الإيراد</th>
+              <th class="py-3 px-3">طريقة التحصيل</th>
+              <th class="py-3 px-3">المبلغ</th>
+              <th class="py-3 px-3">البيان / ملاحظات</th>
+              <th class="py-3 px-3 text-center">إجراءات</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-for="rev in filteredRevenuesList" :key="rev.id" class="hover:bg-slate-50">
+              <td class="py-2.5 px-3 text-slate-500 whitespace-nowrap">{{ rev.date }}</td>
+              <td class="py-2.5 px-3">
+                <span :class="revenueBadgeClass(rev.category)" class="px-2.5 py-1 rounded-full text-[11px] font-bold border inline-block">
+                  {{ rev.category }}
+                </span>
+              </td>
+              <td class="py-2.5 px-3 text-slate-600 font-semibold">{{ rev.payment_method }}</td>
+              <td class="py-2.5 px-3 font-black text-emerald-600 text-sm">+{{ formatNum(rev.amount) }} ج.م</td>
+              <td class="py-2.5 px-3 text-slate-500">{{ rev.description || '-' }}</td>
+              <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                <div class="flex items-center justify-center gap-1.5">
+                  <button @click="openEditRevenueModal(rev)" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded text-[10px] font-bold">✏️ تعديل</button>
+                  <button @click="deleteRevenue(rev.id)" class="bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 px-2 py-0.5 rounded text-[10px] font-bold">❌ حذف</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="text-center py-8 text-slate-400 text-xs">لا توجد إيرادات إضافية مسجلة حتى الآن.</div>
     </div>
   </div>
 
@@ -701,7 +791,6 @@
 
   <!-- ================= 5. ADVANCES & LOANS ================= -->
   <div v-if="!loading && activeTab === 'advances'" class="space-y-4">
-    <!-- محدد الفترة لتفادي اختفاء بيانات الشهور السابقة -->
     <div class="bg-white border border-slate-200 p-3.5 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-1.5 flex-wrap">
         <span class="text-xs font-bold text-slate-600">📅 فترة السحوبات والأقساط:</span>
@@ -716,7 +805,6 @@
       </div>
     </div>
 
-    <!-- المربع العلوي -->
     <div class="bg-gradient-to-r from-orange-600 to-amber-600 text-white p-4 sm:p-5 rounded-3xl shadow-lg">
       <div class="flex items-center justify-between mb-3.5 flex-wrap gap-2">
         <div>
@@ -754,13 +842,11 @@
       </div>
     </div>
 
-    <!-- Search Bar by Employee Name -->
     <div class="bg-white border border-slate-200 p-3 rounded-2xl shadow-sm flex items-center gap-2">
       <input type="text" v-model="searchAdvanceText" placeholder="🔍 ابحث باسم الموظف لعرض كارت السلف والمسحوبات الخاص به فوراً..." class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-orange-500">
       <button v-if="searchAdvanceText" @click="searchAdvanceText = ''" class="bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs px-3 py-2 rounded-xl">مسح ✕</button>
     </div>
 
-    <!-- Cards Grid -->
     <div v-if="filteredAdvancesOverview.length" class="grid grid-cols-1 md:grid-cols-2 gap-3">
       <div v-for="adv in filteredAdvancesOverview" :key="adv.name" class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm space-y-3">
         <div class="flex items-center justify-between">
@@ -830,7 +916,6 @@
             <span>{{ adv.showHistory ? '▲ إخفاء سجل التواريخ' : '▼ عرض تواريخ أخذ السلفة والسداد والمسحوبات' }}</span>
           </button>
           <div v-if="adv.showHistory" class="mt-2 space-y-2.5 max-h-60 overflow-y-auto border border-slate-100 p-2.5 rounded-xl bg-slate-50 text-[11px]">
-            <!-- 1. سجل أخذ السلف -->
             <div>
               <span class="text-[10px] font-black text-rose-700 block mb-1">📌 تواريخ أخذ السلف:</span>
               <div v-for="(l, i) in adv.loans_history" :key="'l-'+i" class="flex justify-between items-center py-1 border-b border-slate-200/50">
@@ -843,7 +928,6 @@
               <div v-if="!adv.loans_history?.length" class="text-slate-400 text-[10px]">لا توجد سلف جديدة مسجلة.</div>
             </div>
 
-            <!-- 2. سجل سداد السلف -->
             <div class="pt-1 border-t border-slate-200/70">
               <span class="text-[10px] font-black text-emerald-700 block mb-1">✅ تواريخ سداد السلفة (الأقساط):</span>
               <div v-for="(s, i) in adv.settlements_history" :key="'s-'+i" class="flex justify-between items-center py-1 border-b border-slate-200/50">
@@ -856,7 +940,6 @@
               <div v-if="!adv.settlements_history?.length" class="text-slate-400 text-[10px]">لا توجد أقساط مسددة بعد.</div>
             </div>
 
-            <!-- 3. مسحوبات الفترة -->
             <div class="pt-1 border-t border-slate-200/70">
               <span class="text-[10px] font-black text-slate-600 block mb-1">📉 سحوبات ومسحوبات الفترة المختارة:</span>
               <div v-for="(h, i) in adv.history" :key="'h-'+i" class="flex justify-between items-center py-1 border-b border-slate-200/50">
@@ -877,7 +960,6 @@
 
   <!-- ================= 6. PAYROLL ================= -->
   <div v-if="!loading && activeTab === 'payroll'" class="space-y-4">
-    <!-- محدد الفترة لكشف المرتبات -->
     <div class="bg-white border border-slate-200 p-3.5 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-2 no-print">
       <div class="flex items-center gap-1.5 flex-wrap">
         <span class="text-xs font-bold text-slate-600">📅 شهر / فترة المرتبات:</span>
@@ -917,7 +999,6 @@
       </div>
     </div>
 
-    <!-- Total Net Payroll Summary Box -->
     <div class="bg-gradient-to-r from-emerald-600 to-teal-600 text-white p-4 sm:p-5 rounded-3xl shadow-lg flex flex-wrap items-center justify-between gap-3">
       <div>
         <span class="text-xs text-emerald-100 font-bold block mb-0.5">💵 إجمالي القبض المستحق لجميع الموظفين</span>
@@ -928,7 +1009,6 @@
       </div>
     </div>
 
-    <!-- Master Payroll Table -->
     <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div class="overflow-x-auto">
         <table class="w-full text-right text-xs">
@@ -1059,54 +1139,7 @@
     </div>
   </div>
 
-    <!-- ================= 8.5 COMPANY REVENUES ================= -->
-  <div v-if="!loading && activeTab === 'revenues'" class="space-y-4">
-    <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm flex items-center justify-between flex-wrap gap-2">
-      <div>
-        <h2 class="text-sm font-bold text-slate-900">💵 الإيرادات والدخل الإضافي للشركة</h2>
-        <p class="text-xs text-slate-500">سجل أكثر من مبلغ أو مصدر دخل إضافي ليُجمع تلقائياً في التقارير الشاملة وصافي الربح.</p>
-      </div>
-      <div class="flex gap-2">
-        <button @click="showRevenueModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow">+ إضافة إيراد جديد</button>
-        <button @click="exportToExcel(revenuesList, 'سجل_الإيرادات')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-3 py-2 rounded-xl transition">📥 Excel</button>
-      </div>
-    </div>
-
-    <div class="bg-gradient-to-r from-emerald-600 to-teal-600 text-white p-4 rounded-2xl shadow flex items-center justify-between">
-      <span class="text-xs font-bold text-emerald-100">إجمالي الإيرادات المسجلة بالقائمة:</span>
-      <span class="text-xl font-black">{{ formatNum(totalRevenuesSum) }} ج.م</span>
-    </div>
-
-    <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-      <div v-if="revenuesList.length" class="overflow-x-auto">
-        <table class="w-full text-right text-xs">
-          <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
-            <tr>
-              <th class="py-3 px-3">التاريخ</th>
-              <th class="py-3 px-3">مصدر / بند الإيراد</th>
-              <th class="py-3 px-3">طريقة التحصيل</th>
-              <th class="py-3 px-3">المبلغ</th>
-              <th class="py-3 px-3">البيان</th>
-              <th class="py-3 px-3">حذف</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100">
-            <tr v-for="rv in revenuesList" :key="rv.id" class="hover:bg-slate-50">
-              <td class="py-2.5 px-3 text-slate-500">{{ rv.date }}</td>
-              <td class="py-2.5 px-3 font-bold text-slate-900">{{ rv.category }}</td>
-              <td class="py-2.5 px-3 text-slate-600">{{ rv.payment_method }}</td>
-              <td class="py-2.5 px-3 font-black text-emerald-600 text-sm">+{{ formatNum(rv.amount) }} ج.م</td>
-              <td class="py-2.5 px-3 text-slate-500">{{ rv.description || '-' }}</td>
-              <td class="py-2.5 px-3"><button @click="deleteRevenue(rv.id)" class="text-rose-500 hover:text-rose-700">❌</button></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-else class="text-center py-8 text-slate-400 text-xs">لا توجد إيرادات إضافية مسجلة حتى الآن.</div>
-    </div>
-  </div>
-
-  <!-- ================= 9. COMPANY BI REPORTS (3 CLEAN REPORT CARDS) ================= -->
+  <!-- ================= 9. COMPANY BI REPORTS ================= -->
   <div v-if="!loading && activeTab === 'reports'" class="space-y-4">
     <!-- 3 Report Selector Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 no-print">
@@ -1130,7 +1163,7 @@
         <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl shrink-0">💎</div>
         <div>
           <h3 class="text-sm font-black text-slate-900">3. التقرير الشامل للمالية</h3>
-          <p class="text-[11px] text-slate-500 font-medium mt-0.5">إيرادات كاش وإنستاباي والمصروفات وصافي الربح بوضوح.</p>
+          <p class="text-[11px] text-slate-500 font-medium mt-0.5">الإيرادات (أوردرات + اشتراكات + كيماوي) والمصروفات وصافي الربح.</p>
         </div>
       </button>
     </div>
@@ -1150,7 +1183,6 @@
       </div>
 
       <div v-if="dailyReport" class="space-y-4">
-        <!-- Print Header -->
         <div class="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-5 rounded-3xl shadow-md flex flex-wrap items-center justify-between gap-3">
           <div>
             <span class="text-[11px] text-orange-300 font-bold">Catchy Finance • Daily Shift Report</span>
@@ -1162,7 +1194,6 @@
           </div>
         </div>
 
-        <!-- Treasury & Orders Status Summary -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm space-y-2.5">
             <h3 class="text-sm font-black text-slate-900 border-b border-slate-100 pb-2">🏦 ملخص العهدة والمصروفات</h3>
@@ -1191,7 +1222,6 @@
           </div>
         </div>
 
-        <!-- Daily Orders Table -->
         <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
             <h3 class="text-sm font-black text-slate-900">🚿 جدول طلبات اليوم ({{ (dailyReport.orders || []).length }})</h3>
@@ -1231,7 +1261,6 @@
           <div v-else class="text-center py-6 text-slate-400 text-xs">لا توجد طلبات مسجلة في هذا اليوم.</div>
         </div>
 
-        <!-- Daily Expenses & Purchases Table -->
         <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <div class="px-4 py-3 border-b border-slate-100">
             <h3 class="text-sm font-black text-slate-900">💸 مصروفات ومشتريات اليوم</h3>
@@ -1292,7 +1321,6 @@
       </div>
 
       <div v-if="companyBI?.kpis" class="space-y-4">
-        <!-- 1. شيفت صباحي -->
         <div class="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-4">
           <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
             <div>
@@ -1346,7 +1374,6 @@
           <div v-else class="text-center py-6 text-slate-400 text-xs">لا توجد بيانات مسجلة لموظفي الشيفت الصباحي في هذه الفترة.</div>
         </div>
 
-        <!-- 2. شيفت مسائي -->
         <div class="bg-white border border-indigo-200 p-5 rounded-3xl shadow-sm space-y-4">
           <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
             <div>
@@ -1417,26 +1444,30 @@
       </div>
 
       <div v-if="companyBI?.kpis" class="space-y-4">
-        <!-- 4 Executive Summary Cards (Crisp 2x2 Spacious Layout) -->
+        <!-- 4 Executive Summary Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div class="bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-5 rounded-3xl shadow-md space-y-3">
             <div class="flex items-center justify-between">
-              <span class="text-sm text-emerald-100 font-bold">💰 إجمالي الإيراد المحصل</span>
-              <span class="text-xs bg-white/15 px-2.5 py-1 rounded-full font-bold">{{ companyBI.kpis.total_done_washes || 0 }} غسلة</span>
+              <span class="text-sm text-emerald-100 font-bold">💰 إجمالي إيرادات الشركة</span>
+              <span class="text-xs bg-white/15 px-2.5 py-1 rounded-full font-bold">{{ companyBI.kpis.total_done_washes || 0 }} غسلة أوردرات</span>
             </div>
             <div class="text-3xl font-black tracking-tight">{{ formatNum(companyBI.kpis.total_revenue) }} <span class="text-sm font-bold text-emerald-100">ج.م</span></div>
-            <div class="w-full h-2.5 bg-white/20 rounded-full overflow-hidden flex">
-              <div class="bg-white h-full" :style="{ width: (companyBI.kpis.cash_pct || 0) + '%' }"></div>
-              <div class="bg-purple-300 h-full" :style="{ width: (companyBI.kpis.insta_pct || 0) + '%' }"></div>
-            </div>
             <div class="grid grid-cols-2 gap-2 text-xs font-bold">
-              <div class="bg-white/10 rounded-xl px-3 py-1.5 flex items-center justify-between">
-                <span class="text-emerald-100">💵 كاش ({{ companyBI.kpis.cash_pct }}%)</span>
-                <span class="text-white font-black">{{ formatNum(companyBI.kpis.cash_revenue) }}</span>
+              <div class="bg-white/15 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                <span class="text-emerald-100">🚿 أوردرات:</span>
+                <span class="text-white font-black">{{ formatNum(companyBI.kpis.orders_revenue) }}</span>
               </div>
-              <div class="bg-white/10 rounded-xl px-3 py-1.5 flex items-center justify-between">
+              <div class="bg-white/15 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                <span class="text-emerald-100">✨ اشتراكات وكيماوي:</span>
+                <span class="text-white font-black">{{ formatNum(companyBI.kpis.extra_revenue) }}</span>
+              </div>
+              <div class="bg-white/10 rounded-xl px-3 py-1 flex items-center justify-between text-[11px]">
+                <span class="text-emerald-100">💵 كاش ({{ companyBI.kpis.cash_pct }}%)</span>
+                <span class="text-white font-bold">{{ formatNum(companyBI.kpis.cash_revenue) }}</span>
+              </div>
+              <div class="bg-white/10 rounded-xl px-3 py-1 flex items-center justify-between text-[11px]">
                 <span class="text-emerald-100">📱 إنستا ({{ companyBI.kpis.insta_pct }}%)</span>
-                <span class="text-white font-black">{{ formatNum(companyBI.kpis.insta_revenue) }}</span>
+                <span class="text-white font-bold">{{ formatNum(companyBI.kpis.insta_revenue) }}</span>
               </div>
             </div>
           </div>
@@ -1526,8 +1557,8 @@
           <div class="bg-white border border-slate-200 p-4 rounded-3xl shadow-sm space-y-3 lg:col-span-2">
             <div class="flex items-center justify-between">
               <div>
-                <h3 class="text-sm font-black text-slate-900">📈 الإيراد اليومي (كاش vs InstaPay)</h3>
-                <p class="text-[11px] text-slate-500">توزيع التحصيل اليومي خلال الفترة ({{ reportStart }} ← {{ reportEnd }})</p>
+                <h3 class="text-sm font-black text-slate-900">📈 الإيراد اليومي (كاش vs InstaPay vs اشتراكات وكيماوي)</h3>
+                <p class="text-[11px] text-slate-500">توزيع الدخل اليومي خلال الفترة ({{ reportStart }} ← {{ reportEnd }})</p>
               </div>
               <span class="text-[11px] font-bold bg-slate-100 text-slate-600 px-2.5 py-1 rounded-xl">{{ (companyBI.daily_trend || []).length }} يوم</span>
             </div>
@@ -1537,28 +1568,38 @@
           </div>
         </div>
 
-        <!-- Clean P&L + Outflows Details -->
+        <!-- Revenues Breakdown + Outflows Breakdown (Side-by-Side) -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-2.5">
-            <h3 class="text-sm font-black text-slate-900 border-b border-slate-100 pb-2">📊 ملخص قائمة الدخل (P&L)</h3>
-            <div class="space-y-2 text-xs">
-              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➕ إجمالي الإيراد المحصل</span><strong class="text-emerald-600">+{{ formatNum(companyBI.kpis.total_revenue) }} ج.م</strong></div>
-               <div v-if="companyBI.kpis.other_revenue > 0" class="flex justify-between py-1 px-2 bg-emerald-50/70 rounded-lg text-[11px] text-emerald-800">
-                <span>↳ تفاصيل الإيراد (أوردرات: {{ formatNum(companyBI.kpis.orders_revenue) }} + إيرادات إضافية: {{ formatNum(companyBI.kpis.other_revenue) }})</span>
+          <!-- تفصيل مصادر الإيرادات -->
+          <div class="bg-white border border-emerald-200 p-5 rounded-3xl shadow-sm space-y-3">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 class="text-sm font-black text-slate-900">💵 تفصيل مصادر الإيرادات</h3>
+                <p class="text-[11px] text-slate-500">أوردرات التشغيل + اشتراكات الصبح وبليل + غسالات الكيماوي</p>
               </div>
-              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ مصاريف التشغيل</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_opex) }} ج.م</strong></div>
-              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ المشتريات والصيانة</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_purchases) }} ج.م</strong></div>
-              <div class="flex justify-between py-2 bg-slate-50 px-3 rounded-xl font-bold"><span>(=) مجمل الربح التشغيلي</span><strong>{{ formatNum(companyBI.kpis.gross_profit) }} ج.م</strong></div>
-              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ الرواتب الأساسية</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_salaries) }} ج.م</strong></div>
-              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ البونص والمكافآت والإضافي</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_bonuses_rewards) }} ج.م</strong></div>
-              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ المصروفات الإدارية</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_admin) }} ج.م</strong></div>
-              <div class="flex justify-between py-2.5 bg-orange-50 border border-orange-200 px-3 rounded-xl font-black">
-                <span class="text-orange-950">★ الصافي النهائي</span>
-                <span :class="companyBI.kpis.net_profit >= 0 ? 'text-orange-600' : 'text-rose-600'" class="text-base">{{ formatNum(companyBI.kpis.net_profit) }} ج.م</span>
+              <span class="text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">إجمالي: {{ formatNum(companyBI.kpis.total_revenue) }} ج.م</span>
+            </div>
+            <div class="space-y-2">
+              <div v-for="(item, idx) in companyBI.revenues_breakdown" :key="item.category" class="bg-emerald-50/40 hover:bg-emerald-50 border border-emerald-100 rounded-2xl p-3 transition space-y-2">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-white border border-emerald-200 text-emerald-700 font-black text-[11px] flex items-center justify-center shrink-0">{{ idx + 1 }}</span>
+                    <span class="font-black text-slate-900">{{ item.category }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="font-black text-emerald-600 text-sm">+{{ formatNum(item.amount) }} ج.م</span>
+                    <span class="bg-white border border-emerald-200 text-emerald-700 px-2 py-0.5 rounded-lg text-[11px] font-black">{{ item.percentage }}%</span>
+                  </div>
+                </div>
+                <div class="w-full bg-slate-200/70 h-2 rounded-full overflow-hidden">
+                  <div class="bg-gradient-to-l from-emerald-500 to-teal-500 h-full rounded-full transition-all" :style="{ width: (item.amount > 0 ? Math.max(4, item.bar_pct || item.percentage || 0) : 0) + '%' }"></div>
+                </div>
               </div>
+              <div v-if="!companyBI.revenues_breakdown?.length" class="text-center py-8 text-slate-400 text-xs">لا توجد إيرادات مسجلة في هذه الفترة.</div>
             </div>
           </div>
 
+          <!-- تفصيل بنود الصرف -->
           <div class="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-3">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -1584,6 +1625,30 @@
                 </div>
               </div>
               <div v-if="!companyBI.outflows_breakdown?.length" class="text-center py-8 text-slate-400 text-xs">لا توجد مصروفات مسجلة في هذه الفترة.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Clean P&L Statement -->
+        <div class="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-2.5">
+          <h3 class="text-sm font-black text-slate-900 border-b border-slate-100 pb-2">📊 ملخص قائمة الدخل الشاملة (P&L)</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1 text-xs">
+            <div class="space-y-1.5">
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➕ إيرادات الأوردرات المحصلة (كاش + InstaPay)</span><strong class="text-emerald-600">+{{ formatNum(companyBI.kpis.orders_revenue) }} ج.م</strong></div>
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➕ اشتراكات الصبح</span><strong class="text-sky-600">+{{ formatNum(companyBI.kpis.morning_subs_revenue) }} ج.م</strong></div>
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➕ اشتراكات بليل</span><strong class="text-indigo-600">+{{ formatNum(companyBI.kpis.night_subs_revenue) }} ج.م</strong></div>
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➕ غسالات كيماوي</span><strong class="text-teal-600">+{{ formatNum(companyBI.kpis.chemical_washes_revenue) }} ج.م</strong></div>
+              <div class="flex justify-between py-2 bg-emerald-50 border border-emerald-200 px-3 rounded-xl font-black"><span>(=) إجمالي إيرادات الشركة</span><strong class="text-emerald-700">+{{ formatNum(companyBI.kpis.total_revenue) }} ج.م</strong></div>
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ مصاريف التشغيل</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_opex) }} ج.م</strong></div>
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ المشتريات والصيانة</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_purchases) }} ج.م</strong></div>
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ الرواتب الأساسية والبونص والمكافآت</span><strong class="text-rose-600">-{{ formatNum((companyBI.kpis.total_salaries || 0) + (companyBI.kpis.total_bonuses_rewards || 0)) }} ج.م</strong></div>
+              <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ المصروفات الإدارية</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_admin) }} ج.م</strong></div>
+              <div class="flex justify-between py-2 bg-orange-50 border border-orange-200 px-3 rounded-xl font-black">
+                <span class="text-orange-950">★ الصافي النهائي للربح / الخسارة</span>
+                <span :class="companyBI.kpis.net_profit >= 0 ? 'text-orange-600' : 'text-rose-600'" class="text-base">{{ formatNum(companyBI.kpis.net_profit) }} ج.م</span>
+              </div>
             </div>
           </div>
         </div>
@@ -1697,7 +1762,7 @@
     </div>
   </div>
 
-  <!-- ================= BOTTOM NAVIGATION BAR (MOBILE) مع زر القائمة الكاملة ================= -->
+  <!-- ================= BOTTOM NAVIGATION BAR (MOBILE) ================= -->
   <nav class="no-print md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 px-1 py-2 flex justify-around items-center z-40 shadow-lg">
     <button @click="switchTab('bookings')" :class="activeTab === 'bookings' ? 'text-orange-600 font-black' : 'text-slate-400 font-medium'" class="flex flex-col items-center gap-0.5 text-[10px]">
       <span class="text-base">📋</span> <span>الحجوزات</span>
@@ -1714,8 +1779,7 @@
     <button @click="switchTab('reports')" :class="activeTab === 'reports' ? 'text-orange-600 font-black' : 'text-slate-400 font-medium'" class="flex flex-col items-center gap-0.5 text-[10px]">
       <span class="text-base">📊</span> <span>التقارير</span>
     </button>
-    <!-- زر المزيد لفتح الأقسام الأخرى على الموبايل بلمسة واحدة -->
-    <button @click="showMobileMoreMenu = true" :class="['penalties', 'leaves', 'purchases', 'admin_exp', 'settings'].includes(activeTab) ? 'text-orange-600 font-black' : 'text-slate-400 font-medium'" class="flex flex-col items-center gap-0.5 text-[10px]">
+    <button @click="showMobileMoreMenu = true" :class="['revenues', 'penalties', 'leaves', 'purchases', 'admin_exp', 'settings'].includes(activeTab) ? 'text-orange-600 font-black' : 'text-slate-400 font-medium'" class="flex flex-col items-center gap-0.5 text-[10px]">
       <span class="text-base">☰</span> <span>المزيد</span>
     </button>
   </nav>
@@ -1731,6 +1795,9 @@
           <button @click="showMobileMoreMenu = false" class="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs font-bold">
+          <button @click="switchTab('revenues'); showMobileMoreMenu = false;" class="p-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-2xl flex items-center gap-2 border border-emerald-200">
+            <span>💵</span> <span>الإيرادات</span>
+          </button>
           <button @click="switchTab('penalties'); showMobileMoreMenu = false;" class="p-3 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-2xl flex items-center gap-2 border border-amber-200">
             <span>⚠️</span> <span>الخصومات والمكافآت</span>
           </button>
@@ -1743,8 +1810,8 @@
           <button @click="switchTab('admin_exp'); showMobileMoreMenu = false;" class="p-3 bg-purple-50 hover:bg-purple-100 text-purple-800 rounded-2xl flex items-center gap-2 border border-purple-200">
             <span>🏛️</span> <span>مصروفات إدارية</span>
           </button>
-          <button @click="switchTab('settings'); showMobileMoreMenu = false;" class="col-span-2 p-3 bg-slate-50 hover:bg-slate-100 text-slate-800 rounded-2xl flex items-center justify-center gap-2 border border-slate-200">
-            <span>⚙️</span> <span>الضبط والإعدادات</span>
+          <button @click="switchTab('settings'); showMobileMoreMenu = false;" class="p-3 bg-slate-50 hover:bg-slate-100 text-slate-800 rounded-2xl flex items-center justify-center gap-2 border border-slate-200">
+            <span>⚙️</span> <span>الضبط</span>
           </button>
         </div>
       </div>
@@ -2333,42 +2400,50 @@
     </div>
   </teleport>
 
-    <!-- Revenue Modal -->
+  <!-- Company Revenue Modal -->
   <teleport to="body">
     <div v-if="showRevenueModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-md space-y-3 shadow-2xl">
-        <h3 class="text-sm font-bold text-slate-900">💵 تسجيل إيراد جديد للشركة</h3>
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+          <h3 class="text-sm font-black text-slate-900">{{ editingRevenueId ? '✏️ تعديل إيراد للشركة' : '💵 إضافة إيراد جديد للشركة' }}</h3>
+          <button @click="showRevenueModal = false" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="text-[11px] text-slate-500 font-bold block mb-1">التاريخ:</label>
-            <input type="date" v-model="revenueForm.revenue_date" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs outline-none">
+            <input type="date" v-model="revenueForm.revenue_date" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold outline-none">
           </div>
           <div>
-            <label class="text-[11px] text-slate-500 font-bold block mb-1">مصدر / بند الإيراد:</label>
-            <input v-model="revenueForm.category" placeholder="مثال: اشتراكات شهرية، تعاقد شركات..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none">
+            <label class="text-[11px] text-slate-500 font-bold block mb-1">نوع الإيراد:</label>
+            <select v-model="revenueForm.category" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold">
+              <option value="اشتراكات الصبح">☀️ اشتراكات الصبح</option>
+              <option value="اشتراكات بليل">🌙 اشتراكات بليل</option>
+              <option value="غسالات كيماوي">🧪 غسالات كيماوي</option>
+            </select>
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="text-[11px] text-slate-500 font-bold block mb-1">المبلغ (ج.م):</label>
-            <input type="number" step="1" v-model.number="revenueForm.amount" placeholder="المبلغ..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none">
+            <input type="number" step="1" v-model.number="revenueForm.amount" placeholder="اكتب إجمالي المبلغ..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-emerald-700 outline-none">
           </div>
           <div>
             <label class="text-[11px] text-slate-500 font-bold block mb-1">طريقة التحصيل:</label>
-            <select v-model="revenueForm.payment_method" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs">
-              <option value="كاش">كاش</option>
+            <select v-model="revenueForm.payment_method" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold">
               <option value="InstaPay">InstaPay</option>
-              <option value="تحويل بنكي">تحويل بنكي</option>
+              <option value="Cash">Cash</option>
+              <option value="حساب بنكي">حساب بنكي</option>
+              <option value="أخرى">أخرى</option>
             </select>
           </div>
         </div>
         <div>
           <label class="text-[11px] text-slate-500 font-bold block mb-1">البيان / ملاحظات:</label>
-          <input v-model="revenueForm.description" placeholder="تفاصيل المبلغ..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none">
+          <input v-model="revenueForm.description" placeholder="تفاصيل إضافية (اختياري)..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none">
         </div>
         <div class="flex gap-2 pt-2">
-          <button @click="saveRevenue" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-xl text-xs transition shadow">حفظ الإيراد</button>
-          <button @click="showRevenueModal = false" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs">إلغاء</button>
+          <button @click="saveRevenue" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs transition shadow">{{ editingRevenueId ? 'حفظ التعديل 💾' : 'حفظ الإيراد ✓' }}</button>
+          <button @click="showRevenueModal = false" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl text-xs">إلغاء</button>
         </div>
       </div>
     </div>
@@ -2418,6 +2493,21 @@
       const editOpeningTr = ref(0);
       const editTransferTr = ref(0);
 
+      // Company Revenues State
+      const revenuesList = ref([]);
+      const showRevenueModal = ref(false);
+      const editingRevenueId = ref(null);
+      const revenueFilterPeriod = ref('all');
+      const filterRevenueCategory = ref('الكل');
+      const searchRevenueText = ref('');
+      const revenueForm = ref({
+        revenue_date: new Date().toISOString().split('T')[0],
+        category: 'اشتراكات الصبح',
+        amount: null,
+        payment_method: 'InstaPay',
+        description: ''
+      });
+
       // Penalties & Rewards State + Archive
       const penaltiesList = ref([]);
       const showPenaltyModal = ref(false);
@@ -2465,10 +2555,6 @@
       const adminExpList = ref([]);
       const showAdminExpModal = ref(false);
       const adminExpForm = ref({ expense_date: new Date().toISOString().split('T')[0], category: '', amount: null, payment_method: 'حساب بنكي', description: '' });
-
-      const revenuesList = ref([]);
-      const showRevenueModal = ref(false);
-      const revenueForm = ref({ revenue_date: new Date().toISOString().split('T')[0], category: '', amount: null, payment_method: 'كاش', description: '' });
 
       // Night Shift & Payroll State
       const showNightShiftModal = ref(false);
@@ -2576,6 +2662,34 @@
           return matchBranch && matchStatus && matchText;
         });
       });
+
+      // الإيرادات الإضافية للشركة
+      const filteredRevenuesList = computed(() => {
+        return (revenuesList.value || []).filter(r => {
+          const matchCat = filterRevenueCategory.value === 'الكل' || r.category === filterRevenueCategory.value;
+          const s = searchRevenueText.value.toLowerCase().trim();
+          const matchText = !s || (r.category && r.category.toLowerCase().includes(s)) || (r.description && r.description.toLowerCase().includes(s)) || (r.payment_method && r.payment_method.toLowerCase().includes(s));
+          return matchCat && matchText;
+        });
+      });
+
+      const revenuesTotals = computed(() => {
+        let morning_subs = 0, night_subs = 0, chemical = 0, total = 0;
+        filteredRevenuesList.value.forEach(r => {
+          const amt = Number(r.amount || 0);
+          total += amt;
+          if (r.category === 'اشتراكات الصبح') morning_subs += amt;
+          else if (r.category === 'اشتراكات بليل') night_subs += amt;
+          else if (r.category === 'غسالات كيماوي') chemical += amt;
+        });
+        return { morning_subs, night_subs, chemical, total };
+      });
+
+      const revenueBadgeClass = (cat) => {
+        if (cat === 'اشتراكات الصبح') return 'bg-sky-50 text-sky-700 border-sky-200';
+        if (cat === 'اشتراكات بليل') return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+        return 'bg-teal-50 text-teal-700 border-teal-200';
+      };
 
       // تجميع الإجازات
       const filteredLeavesList = computed(() => {
@@ -2774,12 +2888,12 @@
         activeTab.value = tab;
         if (tab === 'bookings') loadBookings();
         if (tab === 'treasury') loadTreasury();
+        if (tab === 'revenues') loadRevenues();
         if (tab === 'penalties') loadPenalties();
         if (tab === 'leaves') loadLeaves();
         if (tab === 'advances' || tab === 'payroll') loadPayroll();
         if (tab === 'purchases') loadPurchases();
         if (tab === 'admin_exp') loadAdminExp();
-        if (tab === 'revenues') loadRevenues();
         if (tab === 'reports') {
           if (reportSubTab.value === 'daily') loadDailyReport();
           else loadCompanyBI();
@@ -3057,6 +3171,68 @@
         }
       };
 
+      // Company Revenues CRUD
+      const loadRevenues = async () => {
+        let url = '/api/revenues';
+        if (revenueFilterPeriod.value === 'current' || revenueFilterPeriod.value === 'previous') {
+          const r = getMonthRange(revenueFilterPeriod.value);
+          url += `?start_date=${r.start}&end_date=${r.end}`;
+        }
+        const res = await fetch(url);
+        const data = await res.json();
+        revenuesList.value = Array.isArray(data) ? data : [];
+      };
+
+      const openRevenueModal = () => {
+        editingRevenueId.value = null;
+        revenueForm.value = {
+          revenue_date: shiftDate.value,
+          category: 'اشتراكات الصبح',
+          amount: null,
+          payment_method: 'InstaPay',
+          description: ''
+        };
+        showRevenueModal.value = true;
+      };
+
+      const openEditRevenueModal = (rev) => {
+        editingRevenueId.value = rev.id;
+        revenueForm.value = {
+          revenue_date: rev.date,
+          category: rev.category,
+          amount: rev.amount,
+          payment_method: rev.payment_method || 'InstaPay',
+          description: rev.description || ''
+        };
+        showRevenueModal.value = true;
+      };
+
+      const saveRevenue = async () => {
+        if (!revenueForm.value.amount || revenueForm.value.amount <= 0) return alert('اكتب المبلغ');
+        if (editingRevenueId.value) {
+          await fetch(`/api/revenues/${editingRevenueId.value}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(revenueForm.value)
+          });
+        } else {
+          await fetch('/api/revenues', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(revenueForm.value)
+          });
+        }
+        showRevenueModal.value = false;
+        loadRevenues();
+      };
+
+      const deleteRevenue = async (id) => {
+        if (confirm('حذف هذا الإيراد؟')) {
+          await fetch(`/api/revenues/${id}`, { method: 'DELETE' });
+          loadRevenues();
+        }
+      };
+
       // Penalties & Rewards (Monthly Filtered + Archive)
       const loadPenalties = async () => {
         const r = getMonthRange(penaltyArchiveMode.value);
@@ -3077,8 +3253,7 @@
         const prev = getMonthRange('previous');
         const label = section === 'penalties' ? 'الخصومات والمكافآت' : 'الإجازات';
         if (!confirm(`سيتم حذف سجلات ${label} الأقدم من شهر ${prev.label} نهائياً لتخفيف قاعدة البيانات.\nتأكد أنك قمت بتصدير ملف Excel أولاً. هل تريد المتابعة؟`)) return;
-        const res = await fetch(`/api/archive/cleanup?target=${section}&before_date=${prev.start}`, { method: 'DELETE' });
-        const d = await res.json();
+        await fetch(`/api/archive/cleanup?target=${section}&before_date=${prev.start}`, { method: 'DELETE' });
         alert(`✅ تم تنظيف الأرشيف القديم بنجاح!`);
         if (section === 'penalties') loadPenalties();
         else loadLeaves();
@@ -3303,34 +3478,6 @@
         }
       };
 
-            const totalRevenuesSum = computed(() => {
-        return (revenuesList.value || []).reduce((acc, r) => acc + Number(r.amount || 0), 0);
-      });
-      const loadRevenues = async () => {
-        const res = await fetch('/api/revenues');
-        const data = await res.json();
-        revenuesList.value = Array.isArray(data) ? data : [];
-      };
-      const saveRevenue = async () => {
-        if (!revenueForm.value.amount || !revenueForm.value.category.trim()) return alert('اكتب المصدر والمبلغ');
-        await fetch('/api/revenues', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(revenueForm.value)
-        });
-        revenueForm.value.category = '';
-        revenueForm.value.amount = null;
-        revenueForm.value.description = '';
-        showRevenueModal.value = false;
-        loadRevenues();
-      };
-      const deleteRevenue = async (id) => {
-        if (confirm('حذف الإيراد؟')) {
-          await fetch(`/api/revenues/${id}`, { method: 'DELETE' });
-          loadRevenues();
-        }
-      };
-
       // Payroll
       const loadPayroll = async () => {
         try {
@@ -3442,7 +3589,7 @@
         window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
       };
 
-      // Reports Hub (Daily, Morning/Night Employees, Financial Summary)
+      // Reports Hub
       const loadDailyReport = async () => {
         try {
           const res = await fetch(`/api/daily-report?date_str=${dailyReportDate.value}`);
@@ -3518,7 +3665,8 @@
               labels: trend.map(d => formatDisplayDate(d.date)),
               datasets: [
                 { label: 'كاش (Cash)', data: trend.map(d => d.cash), backgroundColor: '#10b981', borderRadius: 6 },
-                { label: 'InstaPay', data: trend.map(d => d.insta), backgroundColor: '#8b5cf6', borderRadius: 6 }
+                { label: 'InstaPay', data: trend.map(d => d.insta), backgroundColor: '#8b5cf6', borderRadius: 6 },
+                { label: 'اشتراكات وكيماوي', data: trend.map(d => d.extra || 0), backgroundColor: '#0ea5e9', borderRadius: 6 }
               ]
             },
             options: {
@@ -3691,6 +3839,8 @@
         activeTab, loading, shiftDate, daySummary, meta,
         bookingsList, filterBookingBranch, filterBookingStatus, searchBookingText, showWalkInModal, editingOrderId, walkInForm, filteredBookings,
         expensesList, showExpenseModal, expenseForm, showEditTreasuryModal, editOpeningTr, editTransferTr, resetToAutoOpening,
+        revenuesList, showRevenueModal, editingRevenueId, revenueFilterPeriod, filterRevenueCategory, searchRevenueText, revenueForm,
+        filteredRevenuesList, revenuesTotals, revenueBadgeClass, loadRevenues, openRevenueModal, openEditRevenueModal, saveRevenue, deleteRevenue,
         penaltiesList, showPenaltyModal, penaltyForm, penaltyViewMode, penaltyArchiveMode, filterPenaltyEmployee, filterPenaltyType, searchPenaltyText, filteredPenaltiesList, employeePenaltiesSummary,
         expandedPenaltyEmps, togglePenaltyExpand, showEditPenaltyModal, editingPenalty, openEditPenaltyModal, saveEditedPenalty,
         leavesList, showLeaveModal, leaveForm, leaveViewMode, leaveArchiveMode, filterLeaveEmployee, filterLeaveType, searchLeaveText, filteredLeavesList, employeeLeavesSummary,
@@ -3718,8 +3868,7 @@
         loadAdminExp, saveAdminExp, deleteAdminExp,
         loadPayroll, calcPayrollNet, saveManualBonus, sendWhatsAppSlip,
         loadCompanyBI, addEmployee, updateEmpSalary, deleteEmployee,
-        addCategory, deleteCategory, addPurchaseCategory, deletePurchaseCategory, addAdminCategory, deleteAdminCategory, revenuesList, showRevenueModal, revenueForm, totalRevenuesSum,
-        loadRevenues, saveRevenue, deleteRevenue
+        addCategory, deleteCategory, addPurchaseCategory, deletePurchaseCategory, addAdminCategory, deleteAdminCategory
       };
     }
   }).mount('#app');
