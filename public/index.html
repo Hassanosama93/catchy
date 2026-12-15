@@ -15,7 +15,8 @@
     * { font-family: 'Tajawal', sans-serif; }
     ::-webkit-scrollbar { display: none; }
     body { -ms-overflow-style: none; scrollbar-width: none; }
-    input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; }
+    input[type="date"]::-webkit-calendar-picker-indicator,
+    input[type="month"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 
     /* Print Styles */
     @media print {
@@ -302,7 +303,6 @@
       </div>
     </div>
 
-    <!-- Expenses List -->
     <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <div>
@@ -368,21 +368,38 @@
     </div>
   </div>
 
-  <!-- ================= 2.5 COMPANY REVENUES ================= -->
+  <!-- ================= 2.5 COMPANY REVENUES (كل شهر منفصل عن التاني) ================= -->
   <div v-if="!loading && activeTab === 'revenues'" class="space-y-4">
     <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h2 class="text-sm font-black text-slate-900">💵 إيرادات الشركة الإضافية (الاشتراكات والكيماوي)</h2>
-          <p class="text-xs text-slate-500">أضف أكثر من مبلغ دخل للشركة لتسمع أرقامها تلقائياً في التقارير الشاملة وصافي الربح.</p>
+          <h2 class="text-sm font-black text-slate-900">💵 إيرادات الشركة الإضافية — شهر ({{ selectedRevenueMonth }})</h2>
+          <p class="text-xs text-slate-500">كل شهر منفصل تماماً عن التاني؛ أضف أكثر من مبلغ دخل للشركة لتسمع أرقامها في التقارير الشاملة.</p>
         </div>
         <div class="flex gap-2 flex-wrap">
           <button @click="openRevenueModal" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow">+ إضافة إيراد جديد</button>
-          <button @click="exportToExcel(filteredRevenuesList, 'إيرادات_الشركة')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-3 py-2 rounded-xl transition">📥 Excel</button>
+          <button @click="exportToExcel(filteredRevenuesList, 'إيرادات_الشركة_' + selectedRevenueMonth)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-3 py-2 rounded-xl transition">📥 Excel</button>
         </div>
       </div>
 
-      <!-- Summary KPI Cards -->
+      <!-- Month Selector Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-xs font-bold text-slate-600">📅 اختر الشهر:</span>
+          <button @click="setRevenueMonth('current')" :class="selectedRevenueMonth === currentMonthLabel ? 'bg-emerald-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-emerald-50'" class="text-xs font-bold px-3 py-1.5 rounded-xl transition">
+            الشهر الحالي ({{ currentMonthLabel }})
+          </button>
+          <button @click="setRevenueMonth('previous')" :class="selectedRevenueMonth === prevMonthLabel ? 'bg-slate-800 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'" class="text-xs font-bold px-3 py-1.5 rounded-xl transition">
+            📁 الشهر السابق ({{ prevMonthLabel }})
+          </button>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-bold text-slate-500">تحديد شهر آخر:</span>
+          <input type="month" v-model="selectedRevenueMonth" @change="loadRevenues" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-black text-slate-800 outline-none">
+        </div>
+      </div>
+
+      <!-- Monthly Summary KPI Cards -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
         <div class="bg-sky-50 border border-sky-200 p-3 rounded-2xl text-center">
           <span class="text-[11px] text-sky-800 font-bold block mb-1">☀️ اشتراكات الصبح</span>
@@ -397,25 +414,20 @@
           <span class="text-lg font-black text-teal-700">{{ formatNum(revenuesTotals.chemical) }} ج.م</span>
         </div>
         <div class="bg-emerald-600 text-white p-3 rounded-2xl text-center shadow-sm">
-          <span class="text-[11px] text-emerald-100 font-bold block mb-1">💰 الإجمالي المعروض</span>
+          <span class="text-[11px] text-emerald-100 font-bold block mb-1">💰 إجمالي شهر {{ selectedRevenueMonth }}</span>
           <span class="text-lg font-black">{{ formatNum(revenuesTotals.total) }} ج.م</span>
         </div>
       </div>
 
-      <!-- Filters -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-        <select v-model="revenueFilterPeriod" @change="loadRevenues" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 outline-none">
-          <option value="all">📅 كل الفترات</option>
-          <option value="current">الشهر الحالي ({{ currentMonthLabel }})</option>
-          <option value="previous">الشهر السابق ({{ prevMonthLabel }})</option>
-        </select>
+      <!-- Category & Search Filter -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100">
         <select v-model="filterRevenueCategory" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 outline-none">
           <option value="الكل">🏷️ كل مصادر الإيرادات</option>
           <option value="اشتراكات الصبح">☀️ اشتراكات الصبح</option>
           <option value="اشتراكات بليل">🌙 اشتراكات بليل</option>
           <option value="غسالات كيماوي">🧪 غسالات كيماوي</option>
         </select>
-        <input type="text" v-model="searchRevenueText" placeholder="🔍 بحث بالنوع أو البيان..." class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 outline-none">
+        <input type="text" v-model="searchRevenueText" placeholder="🔍 بحث بالنوع أو البيان داخل هذا الشهر..." class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 outline-none">
       </div>
     </div>
 
@@ -454,7 +466,7 @@
           </tbody>
         </table>
       </div>
-      <div v-else class="text-center py-8 text-slate-400 text-xs">لا توجد إيرادات إضافية مسجلة حتى الآن.</div>
+      <div v-else class="text-center py-8 text-slate-400 text-xs">لا توجد إيرادات إضافية مسجلة في شهر ({{ selectedRevenueMonth }}).</div>
     </div>
   </div>
 
@@ -505,7 +517,6 @@
       </div>
     </div>
 
-    <!-- 1. العرض الملخص الذكي لكل موظف -->
     <div v-if="penaltyViewMode === 'summary'" class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div v-if="employeePenaltiesSummary.length" class="overflow-x-auto">
         <table class="w-full text-right text-xs">
@@ -589,7 +600,6 @@
       <div v-else class="text-center py-8 text-slate-400 text-xs">لا توجد خصومات أو مكافآت مسجلة تطابق البحث.</div>
     </div>
 
-    <!-- 2. العرض الكلاسيكي الزمني -->
     <div v-else class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div v-if="filteredPenaltiesList.length" class="overflow-x-auto">
         <table class="w-full text-right text-xs">
@@ -672,7 +682,6 @@
       </div>
     </div>
 
-    <!-- 1. العرض الملخص الذكي المُنظم -->
     <div v-if="leaveViewMode === 'summary'" class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div v-if="employeeLeavesSummary.length" class="overflow-x-auto">
         <table class="w-full text-right text-xs">
@@ -756,7 +765,6 @@
       <div v-else class="text-center py-8 text-slate-400 text-xs">لا توجد إجازات مسجلة تطابق البحث.</div>
     </div>
 
-    <!-- 2. العرض الزمني الكلاسيكي -->
     <div v-else class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div v-if="filteredLeavesList.length" class="overflow-x-auto">
         <table class="w-full text-right text-xs">
@@ -1141,7 +1149,6 @@
 
   <!-- ================= 9. COMPANY BI REPORTS ================= -->
   <div v-if="!loading && activeTab === 'reports'" class="space-y-4">
-    <!-- 3 Report Selector Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 no-print">
       <button @click="switchReportCard('daily')" :class="reportSubTab === 'daily' ? 'ring-2 ring-orange-500 bg-orange-50/70 border-orange-300' : 'bg-white border-slate-200 hover:border-orange-200'" class="border p-4 rounded-2xl text-right shadow-sm transition flex items-start gap-3">
         <div class="w-10 h-10 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center text-xl shrink-0">📋</div>
@@ -1168,7 +1175,7 @@
       </button>
     </div>
 
-    <!-- ============ CARD 1: التقرير اليومي ============ -->
+    <!-- CARD 1: التقرير اليومي -->
     <div v-if="reportSubTab === 'daily'" class="space-y-4">
       <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-2 no-print">
         <div class="flex items-center gap-2 flex-wrap">
@@ -1299,7 +1306,7 @@
       </div>
     </div>
 
-    <!-- ============ CARD 2: تقارير الموظفين (صباحي vs مسائي) ============ -->
+    <!-- CARD 2: تقارير الموظفين -->
     <div v-if="reportSubTab === 'employees'" class="space-y-4">
       <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm space-y-3 no-print">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -1421,7 +1428,7 @@
       </div>
     </div>
 
-    <!-- ============ CARD 3: التقرير الشامل للإيرادات والمصروفات ============ -->
+    <!-- CARD 3: التقرير الشامل للمالية -->
     <div v-if="reportSubTab === 'financial'" class="space-y-4">
       <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm space-y-3 no-print">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -1444,7 +1451,6 @@
       </div>
 
       <div v-if="companyBI?.kpis" class="space-y-4">
-        <!-- 4 Executive Summary Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div class="bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-5 rounded-3xl shadow-md space-y-3">
             <div class="flex items-center justify-between">
@@ -1539,7 +1545,6 @@
           </div>
         </div>
 
-        <!-- Visual Charts Side-by-Side -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div class="bg-white border border-slate-200 p-4 rounded-3xl shadow-sm space-y-3">
             <h3 class="text-sm font-black text-slate-900">🍩 هيكل المصروفات</h3>
@@ -1568,9 +1573,7 @@
           </div>
         </div>
 
-        <!-- Revenues Breakdown + Outflows Breakdown (Side-by-Side) -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <!-- تفصيل مصادر الإيرادات -->
           <div class="bg-white border border-emerald-200 p-5 rounded-3xl shadow-sm space-y-3">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -1599,7 +1602,6 @@
             </div>
           </div>
 
-          <!-- تفصيل بنود الصرف -->
           <div class="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-3">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -1629,7 +1631,6 @@
           </div>
         </div>
 
-        <!-- Clean P&L Statement -->
         <div class="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm space-y-2.5">
           <h3 class="text-sm font-black text-slate-900 border-b border-slate-100 pb-2">📊 ملخص قائمة الدخل الشاملة (P&L)</h3>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1 text-xs">
@@ -1785,8 +1786,6 @@
   </nav>
 
   <!-- ================= MODALS ================= -->
-
-  <!-- نافذة "المزيد" للأقسام على الموبايل -->
   <teleport to="body">
     <div v-if="showMobileMoreMenu" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 z-[9999]">
       <div class="bg-white rounded-t-3xl sm:rounded-3xl p-5 w-full max-w-sm space-y-4 shadow-2xl">
@@ -1818,7 +1817,6 @@
     </div>
   </teleport>
 
-  <!-- 1. نافذة تعديل إجازة محددة -->
   <teleport to="body">
     <div v-if="showEditLeaveModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -1847,7 +1845,6 @@
     </div>
   </teleport>
 
-  <!-- 2. نافذة تعديل خصم أو مكافأة -->
   <teleport to="body">
     <div v-if="showEditPenaltyModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -1879,7 +1876,6 @@
     </div>
   </teleport>
 
-  <!-- 3. نافذة كشف تفاصيل سلف الموظفين -->
   <teleport to="body">
     <div v-if="showLoansDetailsModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-2xl space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
@@ -1935,7 +1931,6 @@
     </div>
   </teleport>
 
-  <!-- 4. نافذة تعديل سلفة موظف محدد -->
   <teleport to="body">
     <div v-if="showEditLoanModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -1953,7 +1948,6 @@
     </div>
   </teleport>
 
-  <!-- 5. مودال إضافة رصيد سلفة قديم عام -->
   <teleport to="body">
     <div v-if="showInitialLoanModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -1977,7 +1971,6 @@
     </div>
   </teleport>
 
-  <!-- Add / Edit Order Modal -->
   <teleport to="body">
     <div v-if="showWalkInModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-lg space-y-3 shadow-2xl max-h-[92vh] overflow-y-auto">
@@ -2078,7 +2071,6 @@
     </div>
   </teleport>
 
-  <!-- Edit Treasury Modal -->
   <teleport to="body">
     <div v-if="showEditTreasuryModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -2099,7 +2091,6 @@
     </div>
   </teleport>
 
-  <!-- Expense Modal -->
   <teleport to="body">
     <div v-if="showExpenseModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-md space-y-3 shadow-2xl">
@@ -2145,7 +2136,6 @@
     </div>
   </teleport>
 
-  <!-- Penalty / Reward Modal -->
   <teleport to="body">
     <div v-if="showPenaltyModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -2185,7 +2175,6 @@
     </div>
   </teleport>
 
-  <!-- Leave Modal -->
   <teleport to="body">
     <div v-if="showLeaveModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -2220,7 +2209,6 @@
     </div>
   </teleport>
 
-  <!-- Night Shift Daily Modal -->
   <teleport to="body">
     <div v-if="showNightShiftModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-lg space-y-3 shadow-2xl max-h-[85vh] flex flex-col">
@@ -2263,7 +2251,6 @@
     </div>
   </teleport>
 
-  <!-- Advance Modal -->
   <teleport to="body">
     <div v-if="showAdvanceModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
@@ -2313,7 +2300,6 @@
     </div>
   </teleport>
 
-  <!-- Purchase Modal -->
   <teleport to="body">
     <div v-if="showPurchaseModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-md space-y-3 shadow-2xl">
@@ -2356,7 +2342,6 @@
     </div>
   </teleport>
 
-  <!-- Admin Expense Modal -->
   <teleport to="body">
     <div v-if="showAdminExpModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-md space-y-3 shadow-2xl">
@@ -2400,7 +2385,6 @@
     </div>
   </teleport>
 
-  <!-- Company Revenue Modal -->
   <teleport to="body">
     <div v-if="showRevenueModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
       <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-md space-y-3 shadow-2xl">
@@ -2451,7 +2435,7 @@
 
 </div>
 
-<script>
+  <script>
   const { createApp, ref, computed, onMounted, nextTick } = Vue;
 
   createApp({
@@ -2493,11 +2477,12 @@
       const editOpeningTr = ref(0);
       const editTransferTr = ref(0);
 
-      // Company Revenues State
+      // Company Revenues State (Separated by Month)
+      const now = new Date();
+      const selectedRevenueMonth = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
       const revenuesList = ref([]);
       const showRevenueModal = ref(false);
       const editingRevenueId = ref(null);
-      const revenueFilterPeriod = ref('all');
       const filterRevenueCategory = ref('الكل');
       const searchRevenueText = ref('');
       const revenueForm = ref({
@@ -2562,7 +2547,6 @@
       const payrollData = ref({ advances_overview: [], payroll_table: [], loans_summary: {}, is_locked: false, closed_at: '', month_key: '' });
 
       // Reports State & Chart Refs
-      const now = new Date();
       const reportStart = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`);
       const reportEnd = ref(now.toISOString().split('T')[0]);
       const reportSubTab = ref('daily');
@@ -2609,6 +2593,12 @@
         const s = new Date(d.getFullYear(), d.getMonth(), 1);
         const e = new Date(d.getFullYear(), d.getMonth() + 1, 0);
         return { start: fmtLocalYMD(s), end: fmtLocalYMD(e), label: `${s.getFullYear()}-${String(s.getMonth() + 1).padStart(2, '0')}` };
+      };
+      const getMonthStartEnd = (ym) => {
+        const [y, m] = ym.split('-').map(Number);
+        const s = new Date(y, m - 1, 1);
+        const e = new Date(y, m, 0);
+        return { start: fmtLocalYMD(s), end: fmtLocalYMD(e) };
       };
       const currentMonthLabel = computed(() => getMonthRange('current').label);
       const prevMonthLabel = computed(() => getMonthRange('previous').label);
@@ -2663,7 +2653,7 @@
         });
       });
 
-      // الإيرادات الإضافية للشركة
+      // الإيرادات الإضافية للشركة (كل شهر منفصل)
       const filteredRevenuesList = computed(() => {
         return (revenuesList.value || []).filter(r => {
           const matchCat = filterRevenueCategory.value === 'الكل' || r.category === filterRevenueCategory.value;
@@ -3171,22 +3161,26 @@
         }
       };
 
-      // Company Revenues CRUD
+      // Company Revenues CRUD (Separated by Month)
+      const setRevenueMonth = (mode) => {
+        selectedRevenueMonth.value = mode === 'previous' ? prevMonthLabel.value : currentMonthLabel.value;
+        loadRevenues();
+      };
+
       const loadRevenues = async () => {
-        let url = '/api/revenues';
-        if (revenueFilterPeriod.value === 'current' || revenueFilterPeriod.value === 'previous') {
-          const r = getMonthRange(revenueFilterPeriod.value);
-          url += `?start_date=${r.start}&end_date=${r.end}`;
-        }
-        const res = await fetch(url);
+        const ym = selectedRevenueMonth.value || currentMonthLabel.value;
+        const r = getMonthStartEnd(ym);
+        const res = await fetch(`/api/revenues?start_date=${r.start}&end_date=${r.end}`);
         const data = await res.json();
         revenuesList.value = Array.isArray(data) ? data : [];
       };
 
       const openRevenueModal = () => {
         editingRevenueId.value = null;
+        const ym = selectedRevenueMonth.value || currentMonthLabel.value;
+        const defaultDate = shiftDate.value.startsWith(ym) ? shiftDate.value : `${ym}-01`;
         revenueForm.value = {
-          revenue_date: shiftDate.value,
+          revenue_date: defaultDate,
           category: 'اشتراكات الصبح',
           amount: null,
           payment_method: 'InstaPay',
@@ -3222,6 +3216,7 @@
             body: JSON.stringify(revenueForm.value)
           });
         }
+        selectedRevenueMonth.value = (revenueForm.value.revenue_date || currentMonthLabel.value).slice(0, 7);
         showRevenueModal.value = false;
         loadRevenues();
       };
@@ -3839,8 +3834,8 @@
         activeTab, loading, shiftDate, daySummary, meta,
         bookingsList, filterBookingBranch, filterBookingStatus, searchBookingText, showWalkInModal, editingOrderId, walkInForm, filteredBookings,
         expensesList, showExpenseModal, expenseForm, showEditTreasuryModal, editOpeningTr, editTransferTr, resetToAutoOpening,
-        revenuesList, showRevenueModal, editingRevenueId, revenueFilterPeriod, filterRevenueCategory, searchRevenueText, revenueForm,
-        filteredRevenuesList, revenuesTotals, revenueBadgeClass, loadRevenues, openRevenueModal, openEditRevenueModal, saveRevenue, deleteRevenue,
+        selectedRevenueMonth, revenuesList, showRevenueModal, editingRevenueId, filterRevenueCategory, searchRevenueText, revenueForm,
+        filteredRevenuesList, revenuesTotals, revenueBadgeClass, setRevenueMonth, loadRevenues, openRevenueModal, openEditRevenueModal, saveRevenue, deleteRevenue,
         penaltiesList, showPenaltyModal, penaltyForm, penaltyViewMode, penaltyArchiveMode, filterPenaltyEmployee, filterPenaltyType, searchPenaltyText, filteredPenaltiesList, employeePenaltiesSummary,
         expandedPenaltyEmps, togglePenaltyExpand, showEditPenaltyModal, editingPenalty, openEditPenaltyModal, saveEditedPenalty,
         leavesList, showLeaveModal, leaveForm, leaveViewMode, leaveArchiveMode, filterLeaveEmployee, filterLeaveType, searchLeaveText, filteredLeavesList, employeeLeavesSummary,
