@@ -102,6 +102,9 @@
       🏛️ مصروفات إدارية
     </button>
     <button @click="switchTab('reports')" :class="tabClass('reports')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
+    <button @click="switchTab('revenues')" :class="tabClass('revenues')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
+      💵 الإيرادات
+    </button>
       📊 تقارير الشركة
     </button>
     <button @click="switchTab('settings')" :class="tabClass('settings')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0">
@@ -1056,6 +1059,53 @@
     </div>
   </div>
 
+    <!-- ================= 8.5 COMPANY REVENUES ================= -->
+  <div v-if="!loading && activeTab === 'revenues'" class="space-y-4">
+    <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm flex items-center justify-between flex-wrap gap-2">
+      <div>
+        <h2 class="text-sm font-bold text-slate-900">💵 الإيرادات والدخل الإضافي للشركة</h2>
+        <p class="text-xs text-slate-500">سجل أكثر من مبلغ أو مصدر دخل إضافي ليُجمع تلقائياً في التقارير الشاملة وصافي الربح.</p>
+      </div>
+      <div class="flex gap-2">
+        <button @click="showRevenueModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow">+ إضافة إيراد جديد</button>
+        <button @click="exportToExcel(revenuesList, 'سجل_الإيرادات')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-3 py-2 rounded-xl transition">📥 Excel</button>
+      </div>
+    </div>
+
+    <div class="bg-gradient-to-r from-emerald-600 to-teal-600 text-white p-4 rounded-2xl shadow flex items-center justify-between">
+      <span class="text-xs font-bold text-emerald-100">إجمالي الإيرادات المسجلة بالقائمة:</span>
+      <span class="text-xl font-black">{{ formatNum(totalRevenuesSum) }} ج.م</span>
+    </div>
+
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div v-if="revenuesList.length" class="overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+            <tr>
+              <th class="py-3 px-3">التاريخ</th>
+              <th class="py-3 px-3">مصدر / بند الإيراد</th>
+              <th class="py-3 px-3">طريقة التحصيل</th>
+              <th class="py-3 px-3">المبلغ</th>
+              <th class="py-3 px-3">البيان</th>
+              <th class="py-3 px-3">حذف</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-for="rv in revenuesList" :key="rv.id" class="hover:bg-slate-50">
+              <td class="py-2.5 px-3 text-slate-500">{{ rv.date }}</td>
+              <td class="py-2.5 px-3 font-bold text-slate-900">{{ rv.category }}</td>
+              <td class="py-2.5 px-3 text-slate-600">{{ rv.payment_method }}</td>
+              <td class="py-2.5 px-3 font-black text-emerald-600 text-sm">+{{ formatNum(rv.amount) }} ج.م</td>
+              <td class="py-2.5 px-3 text-slate-500">{{ rv.description || '-' }}</td>
+              <td class="py-2.5 px-3"><button @click="deleteRevenue(rv.id)" class="text-rose-500 hover:text-rose-700">❌</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="text-center py-8 text-slate-400 text-xs">لا توجد إيرادات إضافية مسجلة حتى الآن.</div>
+    </div>
+  </div>
+
   <!-- ================= 9. COMPANY BI REPORTS (3 CLEAN REPORT CARDS) ================= -->
   <div v-if="!loading && activeTab === 'reports'" class="space-y-4">
     <!-- 3 Report Selector Cards -->
@@ -1493,6 +1543,9 @@
             <h3 class="text-sm font-black text-slate-900 border-b border-slate-100 pb-2">📊 ملخص قائمة الدخل (P&L)</h3>
             <div class="space-y-2 text-xs">
               <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➕ إجمالي الإيراد المحصل</span><strong class="text-emerald-600">+{{ formatNum(companyBI.kpis.total_revenue) }} ج.م</strong></div>
+               <div v-if="companyBI.kpis.other_revenue > 0" class="flex justify-between py-1 px-2 bg-emerald-50/70 rounded-lg text-[11px] text-emerald-800">
+                <span>↳ تفاصيل الإيراد (أوردرات: {{ formatNum(companyBI.kpis.orders_revenue) }} + إيرادات إضافية: {{ formatNum(companyBI.kpis.other_revenue) }})</span>
+              </div>
               <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ مصاريف التشغيل</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_opex) }} ج.م</strong></div>
               <div class="flex justify-between py-1.5 border-b border-slate-100"><span>➖ المشتريات والصيانة</span><strong class="text-rose-600">-{{ formatNum(companyBI.kpis.total_purchases) }} ج.م</strong></div>
               <div class="flex justify-between py-2 bg-slate-50 px-3 rounded-xl font-bold"><span>(=) مجمل الربح التشغيلي</span><strong>{{ formatNum(companyBI.kpis.gross_profit) }} ج.م</strong></div>
@@ -2280,6 +2333,47 @@
     </div>
   </teleport>
 
+    <!-- Revenue Modal -->
+  <teleport to="body">
+    <div v-if="showRevenueModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999]">
+      <div class="bg-white border border-slate-200 rounded-3xl p-5 w-full max-w-md space-y-3 shadow-2xl">
+        <h3 class="text-sm font-bold text-slate-900">💵 تسجيل إيراد جديد للشركة</h3>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[11px] text-slate-500 font-bold block mb-1">التاريخ:</label>
+            <input type="date" v-model="revenueForm.revenue_date" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs outline-none">
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-500 font-bold block mb-1">مصدر / بند الإيراد:</label>
+            <input v-model="revenueForm.category" placeholder="مثال: اشتراكات شهرية، تعاقد شركات..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[11px] text-slate-500 font-bold block mb-1">المبلغ (ج.م):</label>
+            <input type="number" step="1" v-model.number="revenueForm.amount" placeholder="المبلغ..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none">
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-500 font-bold block mb-1">طريقة التحصيل:</label>
+            <select v-model="revenueForm.payment_method" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs">
+              <option value="كاش">كاش</option>
+              <option value="InstaPay">InstaPay</option>
+              <option value="تحويل بنكي">تحويل بنكي</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="text-[11px] text-slate-500 font-bold block mb-1">البيان / ملاحظات:</label>
+          <input v-model="revenueForm.description" placeholder="تفاصيل المبلغ..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none">
+        </div>
+        <div class="flex gap-2 pt-2">
+          <button @click="saveRevenue" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-xl text-xs transition shadow">حفظ الإيراد</button>
+          <button @click="showRevenueModal = false" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs">إلغاء</button>
+        </div>
+      </div>
+    </div>
+  </teleport>
+
 </div>
 
 <script>
@@ -2371,6 +2465,10 @@
       const adminExpList = ref([]);
       const showAdminExpModal = ref(false);
       const adminExpForm = ref({ expense_date: new Date().toISOString().split('T')[0], category: '', amount: null, payment_method: 'حساب بنكي', description: '' });
+
+      const revenuesList = ref([]);
+      const showRevenueModal = ref(false);
+      const revenueForm = ref({ revenue_date: new Date().toISOString().split('T')[0], category: '', amount: null, payment_method: 'كاش', description: '' });
 
       // Night Shift & Payroll State
       const showNightShiftModal = ref(false);
@@ -2681,6 +2779,7 @@
         if (tab === 'advances' || tab === 'payroll') loadPayroll();
         if (tab === 'purchases') loadPurchases();
         if (tab === 'admin_exp') loadAdminExp();
+        if (tab === 'revenues') loadRevenues();
         if (tab === 'reports') {
           if (reportSubTab.value === 'daily') loadDailyReport();
           else loadCompanyBI();
@@ -3201,6 +3300,34 @@
         if (confirm('حذف المصروف الإداري؟')) {
           await fetch(`/api/admin-expenses/${id}`, { method: 'DELETE' });
           loadAdminExp();
+        }
+      };
+
+            const totalRevenuesSum = computed(() => {
+        return (revenuesList.value || []).reduce((acc, r) => acc + Number(r.amount || 0), 0);
+      });
+      const loadRevenues = async () => {
+        const res = await fetch('/api/revenues');
+        const data = await res.json();
+        revenuesList.value = Array.isArray(data) ? data : [];
+      };
+      const saveRevenue = async () => {
+        if (!revenueForm.value.amount || !revenueForm.value.category.trim()) return alert('اكتب المصدر والمبلغ');
+        await fetch('/api/revenues', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(revenueForm.value)
+        });
+        revenueForm.value.category = '';
+        revenueForm.value.amount = null;
+        revenueForm.value.description = '';
+        showRevenueModal.value = false;
+        loadRevenues();
+      };
+      const deleteRevenue = async (id) => {
+        if (confirm('حذف الإيراد؟')) {
+          await fetch(`/api/revenues/${id}`, { method: 'DELETE' });
+          loadRevenues();
         }
       };
 
