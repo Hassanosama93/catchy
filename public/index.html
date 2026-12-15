@@ -1458,26 +1458,41 @@
               <span class="text-xs bg-white/15 px-2.5 py-1 rounded-full font-bold">{{ companyBI.kpis.total_done_washes || 0 }} غسلة أوردرات</span>
             </div>
             <div class="text-3xl font-black tracking-tight">{{ formatNum(companyBI.kpis.total_revenue) }} <span class="text-sm font-bold text-emerald-100">ج.م</span></div>
-            <div class="grid grid-cols-2 gap-2 text-xs font-bold">
-              <div class="bg-white/15 rounded-xl px-3 py-1.5 flex items-center justify-between">
-                <span class="text-emerald-100">🚿 أوردرات:</span>
-                <span class="text-white font-black">{{ formatNum(companyBI.kpis.orders_revenue) }}</span>
+
+            <!-- تفصيل الأوردرات (كاش + إنستا) -->
+            <div class="bg-white/15 rounded-2xl p-2.5 space-y-1.5">
+              <div class="flex items-center justify-between text-xs font-bold">
+                <span class="text-emerald-50">🚿 أوردرات:</span>
+                <span class="text-white font-black text-sm">{{ formatNum(companyBI.kpis.orders_revenue) }} ج.م</span>
               </div>
-              <div class="bg-white/15 rounded-xl px-3 py-1.5 flex items-center justify-between">
-                <span class="text-emerald-100">✨ اشتراكات وكيماوي:</span>
-                <span class="text-white font-black">{{ formatNum(companyBI.kpis.extra_revenue) }}</span>
+              <div class="grid grid-cols-2 gap-2 text-[11px] font-bold">
+                <div class="bg-white/10 rounded-xl px-2.5 py-1 flex items-center justify-between">
+                  <span class="text-emerald-100">💵 كاش ({{ companyBI.kpis.cash_pct }}%)</span>
+                  <span class="text-white font-black">{{ formatNum(companyBI.kpis.cash_revenue) }}</span>
+                </div>
+                <div class="bg-white/10 rounded-xl px-2.5 py-1 flex items-center justify-between">
+                  <span class="text-emerald-100">📱 إنستا ({{ companyBI.kpis.insta_pct }}%)</span>
+                  <span class="text-white font-black">{{ formatNum(companyBI.kpis.insta_revenue) }}</span>
+                </div>
               </div>
-              <div class="bg-white/10 rounded-xl px-3 py-1 flex items-center justify-between text-[11px]">
-                <span class="text-emerald-100">💵 كاش ({{ companyBI.kpis.cash_pct }}%)</span>
-                <span class="text-white font-bold">{{ formatNum(companyBI.kpis.cash_revenue) }}</span>
+            </div>
+
+            <!-- تفصيل الاشتراكات والكيماوي -->
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="bg-white/15 rounded-2xl px-2 py-2">
+                <span class="text-[10px] text-emerald-100 font-bold block mb-0.5">☀️ اشتراكات الصبح</span>
+                <span class="text-xs sm:text-sm font-black text-white block">{{ formatNum(companyBI.kpis.morning_subs_revenue) }}</span>
               </div>
-              <div class="bg-white/10 rounded-xl px-3 py-1 flex items-center justify-between text-[11px]">
-                <span class="text-emerald-100">📱 إنستا ({{ companyBI.kpis.insta_pct }}%)</span>
-                <span class="text-white font-bold">{{ formatNum(companyBI.kpis.insta_revenue) }}</span>
+              <div class="bg-white/15 rounded-2xl px-2 py-2">
+                <span class="text-[10px] text-emerald-100 font-bold block mb-0.5">🌙 اشتراكات بليل</span>
+                <span class="text-xs sm:text-sm font-black text-white block">{{ formatNum(companyBI.kpis.night_subs_revenue) }}</span>
+              </div>
+              <div class="bg-white/15 rounded-2xl px-2 py-2">
+                <span class="text-[10px] text-emerald-100 font-bold block mb-0.5">🧪 كيماوي</span>
+                <span class="text-xs sm:text-sm font-black text-white block">{{ formatNum(companyBI.kpis.chemical_washes_revenue) }}</span>
               </div>
             </div>
           </div>
-
           <div class="bg-gradient-to-br from-rose-600 to-pink-700 text-white p-5 rounded-3xl shadow-md space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-sm text-rose-100 font-bold">💸 إجمالي المصروفات والالتزامات</span>
