@@ -66,6 +66,7 @@ class Employee(Base):
     shift = Column(String, default="")
     night_washes = Column(Integer, default=0)
     night_bonus = Column(Numeric(10, 2), default=0.00)
+    created_month = Column(String, default="")
     is_active = Column(Boolean, default=True)
 
 class ExpenseCategory(Base):
@@ -151,6 +152,43 @@ class PayrollBonus(Base):
     night_washes = Column(Integer, default=0)
     notes = Column(String, nullable=True)
 
+class EmployeeSalaryHistory(Base):
+    __tablename__ = 'employee_salary_history'
+    id = Column(Integer, primary_key=True)
+    month_key = Column(String, nullable=False)
+    employee_name = Column(String, nullable=False)
+    basic_salary = Column(Numeric(10, 2), default=0.00)
+    shift = Column(String, default="")
+
+class PayrollSnapshot(Base):
+    __tablename__ = 'payroll_snapshots'
+    id = Column(Integer, primary_key=True)
+    month_key = Column(String, nullable=False)
+    employee_name = Column(String, nullable=False)
+    shift = Column(String, default="")
+    basic_salary = Column(Numeric(10, 2), default=0.00)
+    auto_bonus = Column(Numeric(10, 2), default=0.00)
+    manual_bonus = Column(Numeric(10, 2), default=0.00)
+    rewards = Column(Numeric(10, 2), default=0.00)
+    draws = Column(Numeric(10, 2), default=0.00)
+    loan_installment = Column(Numeric(10, 2), default=0.00)
+    penalties = Column(Numeric(10, 2), default=0.00)
+    unpaid_days = Column(Integer, default=0)
+    unpaid_deduction = Column(Numeric(10, 2), default=0.00)
+    night_washes = Column(Integer, default=0)
+    total_deductions = Column(Numeric(10, 2), default=0.00)
+    net_salary = Column(Numeric(10, 2), default=0.00)
+    closed_at = Column(DateTime, nullable=True)
+
+class NightShiftLog(Base):
+    __tablename__ = 'night_shift_logs'
+    id = Column(Integer, primary_key=True)
+    log_date = Column(Date, nullable=False)
+    employee_name = Column(String, nullable=False)
+    washes_count = Column(Integer, default=0)
+    bonus_amount = Column(Numeric(10, 2), default=0.00)
+    notes = Column(String, nullable=True)
+
 class Purchase(Base):
     __tablename__ = 'purchases'
     id = Column(Integer, primary_key=True)
@@ -158,7 +196,7 @@ class Purchase(Base):
     branch = Column(String, default="عام")
     category = Column(String, nullable=False)
     amount = Column(Numeric(10, 2), nullable=False)
-    source = Column(String, default="العهدة المجمعة")
+    source = Column(String, default="إدارة الشركة / خارج العهدة")
     description = Column(String, nullable=True)
 
 class Leave(Base):
@@ -202,6 +240,7 @@ def ensure_tables():
             "ALTER TABLE employees ADD COLUMN IF NOT EXISTS shift VARCHAR DEFAULT '';",
             "ALTER TABLE employees ADD COLUMN IF NOT EXISTS night_washes INTEGER DEFAULT 0;",
             "ALTER TABLE employees ADD COLUMN IF NOT EXISTS night_bonus NUMERIC(10, 2) DEFAULT 0.00;",
+            "ALTER TABLE employees ADD COLUMN IF NOT EXISTS created_month VARCHAR DEFAULT '';",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS area VARCHAR;",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS service_type VARCHAR DEFAULT 'غسيل خارجي فقط';",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS appointment_time VARCHAR;",
@@ -252,11 +291,11 @@ def get_db():
     finally:
         db.close()
 
-def round_money(val: Any) -> float:
+def round_money(val: Any) -> int:
     try:
-        return round(float(val or 0), 2)
+        return int(round(float(val or 0)))
     except Exception:
-        return 0.0
+        return 0
 
 def normalize_branch(branch_name: Optional[str]) -> str:
     if not branch_name:
@@ -361,8 +400,7 @@ def get_day_remaining(day_obj: BusinessDay, db: Session) -> float:
     cash_collected = sum([float(o.price) for o in collected_orders if o.payment_method == PaymentMethod.cash])
 
     expenses = db.query(Expense).filter(Expense.expense_date == t_d).all()
-    purchases = db.query(Purchase).filter(Purchase.purchase_date == t_d).all()
-    total_expenses = sum([float(e.amount) for e in expenses]) + sum([float(p.amount) for p in purchases])
+    total_expenses = sum([float(e.amount) for e in expenses])
 
     opening_tr = float(day_obj.opening_treasury or 0)
     transfer_tr = float(day_obj.transfer_treasury or 0)
@@ -477,6 +515,13 @@ class ManualBonusIn(BaseModel):
     night_washes: Optional[int] = None
     notes: Optional[str] = ""
 
+class NightShiftLogIn(BaseModel):
+    log_date: str
+    employee_name: str
+    washes_count: int = 0
+    bonus_amount: float = 0.0
+    notes: Optional[str] = ""
+
 # ==================== 6. ENDPOINTS ====================
 
 @app.get("/api/meta")
@@ -560,8 +605,7 @@ def get_day_summary(date_str: str, db: Session = Depends(get_db)):
         pending_collect_amount = sum([float(o.price) for o in pending_collect_orders])
 
         expenses = db.query(Expense).filter(Expense.expense_date == t_d).all()
-        purchases = db.query(Purchase).filter(Purchase.purchase_date == t_d).all()
-        total_expenses = sum([float(e.amount) for e in expenses]) + sum([float(p.amount) for p in purchases])
+        total_expenses = sum([float(e.amount) for e in expenses])
 
         opening_tr = float(day.opening_treasury or 0)
         transfer_tr = float(day.transfer_treasury or 0)
@@ -701,9 +745,7 @@ def add_bulk_bookings(payload: BulkOrdersIn, db: Session = Depends(get_db)):
     fallback_date = datetime.strptime(payload.booking_date, "%Y-%m-%d").date()
     existing_emps = {e.name: e for e in db.query(Employee).all()}
     day_cache = {}
-    existing_keys_by_date = {}
     new_orders = []
-    skipped_count = 0
     imported_dates = set()
 
     for item in payload.orders:
@@ -727,16 +769,6 @@ def add_bulk_bookings(payload: BulkOrdersIn, db: Session = Depends(get_db)):
 
         if row_date not in day_cache:
             day_cache[row_date] = get_or_create_business_day(row_date, db)
-            existing_rows = db.query(Order).filter(Order.booking_date == row_date).all()
-            existing_keys_by_date[row_date] = set(
-                (
-                    (o.customer_name or "").strip().lower(),
-                    (o.customer_phone or "").strip(),
-                    (getattr(o, "appointment_time", None) or "").strip(),
-                    (getattr(o, "service_type", None) or "").strip()
-                )
-                for o in existing_rows
-            )
 
         c_phone = str(
             clean_item.get("customer_phone")
@@ -784,12 +816,6 @@ def add_bulk_bookings(payload: BulkOrdersIn, db: Session = Depends(get_db)):
             or clean_item.get("الوقت")
             or ""
         ).strip()
-
-        dup_key = (c_name.lower(), c_phone, appt_time, s_type)
-        if dup_key in existing_keys_by_date[row_date]:
-            skipped_count += 1
-            continue
-        existing_keys_by_date[row_date].add(dup_key)
 
         emp_name = str(
             clean_item.get("assigned_employee")
@@ -849,7 +875,7 @@ def add_bulk_bookings(payload: BulkOrdersIn, db: Session = Depends(get_db)):
     return {
         "status": "ok",
         "count": len(new_orders),
-        "skipped": skipped_count,
+        "skipped": 0,
         "dates": sorted(list(imported_dates))
     }
 
@@ -996,7 +1022,7 @@ def get_purchases(date_str: Optional[str] = None, db: Session = Depends(get_db))
     if date_str:
         t_d = datetime.strptime(date_str, "%Y-%m-%d").date()
         q = q.filter(Purchase.purchase_date == t_d)
-    return [{"id": p.id, "date": p.purchase_date.strftime("%Y-%m-%d"), "branch": p.branch, "category": p.category, "amount": int(p.amount), "source": p.source, "description": p.description or ""} for p in q.all()]
+    return [{"id": p.id, "date": p.purchase_date.strftime("%Y-%m-%d"), "branch": p.branch, "category": p.category, "amount": round_money(p.amount), "source": p.source, "description": p.description or ""} for p in q.all()]
 
 @app.post("/api/purchases")
 def add_purchase(payload: PurchaseIn, db: Session = Depends(get_db)):
@@ -1006,7 +1032,7 @@ def add_purchase(payload: PurchaseIn, db: Session = Depends(get_db)):
         branch=payload.branch or "عام", 
         category=payload.category, 
         amount=payload.amount, 
-        source=payload.source or "العهدة المجمعة", 
+        source=payload.source or "إدارة الشركة / خارج العهدة", 
         description=payload.description
     ))
     db.commit()
@@ -1167,6 +1193,192 @@ def set_manual_bonus(payload: ManualBonusIn, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "ok", "manual_bonus": round_money(payload.manual_bonus)}
 
+def resolve_emp_for_month(emp: Employee, month_key: str, hist_by_emp: dict):
+    c_m = (getattr(emp, 'created_month', "") or "").strip()
+    if c_m and c_m > month_key:
+        return None
+    rows = hist_by_emp.get(emp.name, [])
+    if rows:
+        exact = [r for r in rows if r.month_key == month_key]
+        if exact:
+            return float(exact[-1].basic_salary or 0), (exact[-1].shift or "")
+        prior = [r for r in rows if r.month_key < month_key]
+        if prior:
+            return float(prior[-1].basic_salary or 0), (prior[-1].shift or "")
+        return float(rows[0].basic_salary or 0), (rows[0].shift or "")
+    return float(emp.basic_salary or 0), (getattr(emp, 'shift', "") or "")
+
+@app.get("/api/night-shift")
+def get_night_shift_logs(date_str: str, db: Session = Depends(get_db)):
+    t_d = datetime.strptime(date_str, "%Y-%m-%d").date()
+    night_emps = db.query(Employee).filter(Employee.is_active == True, Employee.shift == "مسائي").order_by(Employee.id.asc()).all()
+    logs = db.query(NightShiftLog).filter(NightShiftLog.log_date == t_d).all()
+    log_map = {l.employee_name: l for l in logs}
+    res = []
+    for emp in night_emps:
+        l = log_map.get(emp.name)
+        res.append({
+            "employee_name": emp.name,
+            "log_date": date_str,
+            "washes_count": int(l.washes_count) if l else 0,
+            "bonus_amount": round_money(l.bonus_amount) if l else 0,
+            "notes": (l.notes or "") if l else ""
+        })
+    return res
+
+@app.post("/api/night-shift")
+def save_night_shift_logs(payload: dict, db: Session = Depends(get_db)):
+    date_str = payload.get("log_date")
+    if not date_str:
+        raise HTTPException(status_code=400, detail="log_date required")
+    t_d = datetime.strptime(date_str, "%Y-%m-%d").date()
+    items = payload.get("logs")
+    if items is None:
+        items = [payload]
+    for item in items:
+        emp_name = str(item.get("employee_name") or "").strip()
+        if not emp_name:
+            continue
+        washes = int(item.get("washes_count") or 0)
+        bonus = round_money(item.get("bonus_amount") or 0)
+        notes = str(item.get("notes") or "")
+        existing = db.query(NightShiftLog).filter(NightShiftLog.log_date == t_d, NightShiftLog.employee_name == emp_name).first()
+        if existing:
+            existing.washes_count = washes
+            existing.bonus_amount = bonus
+            existing.notes = notes
+        else:
+            db.add(NightShiftLog(log_date=t_d, employee_name=emp_name, washes_count=washes, bonus_amount=bonus, notes=notes))
+    db.commit()
+    return {"status": "ok"}
+
+def build_live_payroll_table(s_d: date, e_d: date, db: Session):
+    month_key = e_d.strftime("%Y-%m")
+    employees = db.query(Employee).filter(Employee.is_active == True).order_by(Employee.id.asc()).all()
+    expenses = db.query(Expense).filter(Expense.expense_date >= s_d, Expense.expense_date <= e_d).all()
+    penalties = db.query(Penalty).filter(Penalty.penalty_date >= s_d, Penalty.penalty_date <= e_d).all()
+    leaves = db.query(Leave).filter(Leave.leave_date >= s_d, Leave.leave_date <= e_d).all()
+    settlements = db.query(Settlement).filter(Settlement.settlement_date >= s_d, Settlement.settlement_date <= e_d, Settlement.entity_type == "employee").all()
+    done_orders = db.query(Order).filter(Order.booking_date >= s_d, Order.booking_date <= e_d, Order.status == "done").all()
+    night_logs = db.query(NightShiftLog).filter(NightShiftLog.log_date >= s_d, NightShiftLog.log_date <= e_d).all()
+
+    bonus_rates = get_bonus_rates(db)
+    manual_bonuses = db.query(PayrollBonus).filter(PayrollBonus.month_key == month_key).all()
+    manual_bonus_map = {mb.employee_name: mb for mb in manual_bonuses}
+
+    hist_rows = db.query(EmployeeSalaryHistory).order_by(EmployeeSalaryHistory.month_key.asc(), EmployeeSalaryHistory.id.asc()).all()
+    hist_by_emp = {}
+    for hr in hist_rows:
+        hist_by_emp.setdefault(hr.employee_name, []).append(hr)
+
+    rows = []
+    for emp in employees:
+        resolved = resolve_emp_for_month(emp, month_key, hist_by_emp)
+        if resolved is None:
+            continue
+        b_salary, emp_shift = resolved
+        daily_rate = b_salary / 30.0 if b_salary > 0 else 0
+
+        emp_draws = sum([float(e.amount) for e in expenses if e.person_entity == emp.name and e.expense_type == "سحوبات من المرتب"])
+        emp_penalties = sum([float(p.amount) for p in penalties if p.employee_name == emp.name and (getattr(p, 'entry_type', None) or 'خصم') == 'خصم'])
+        emp_rewards = sum([float(p.amount) for p in penalties if p.employee_name == emp.name and (getattr(p, 'entry_type', None) or 'خصم') != 'خصم'])
+        unpaid_days = len([l for l in leaves if l.employee_name == emp.name and l.leave_type == "على حسابه"])
+        unpaid_deduction = round_money(unpaid_days * daily_rate)
+
+        emp_orders = [o for o in done_orders if (o.assigned_employee or "").strip() == emp.name]
+        ext_only_washes = 0
+        ext_int_washes = 0
+        for o in emp_orders:
+            cat = classify_service_type(getattr(o, 'service_type', None), o.wash_type)
+            if cat == "ext_int":
+                ext_int_washes += 1
+            elif cat == "ext_only":
+                ext_only_washes += 1
+
+        mb_row = manual_bonus_map.get(emp.name)
+        emp_night_logs = [nl for nl in night_logs if nl.employee_name == emp.name]
+        daily_night_washes = sum([int(nl.washes_count or 0) for nl in emp_night_logs])
+        daily_night_bonus = sum([float(nl.bonus_amount or 0) for nl in emp_night_logs])
+
+        if emp_shift == "صباحي":
+            auto_bonus = round_money(
+                ext_only_washes * bonus_rates["bonus_exterior_only"]
+                + ext_int_washes * bonus_rates["bonus_exterior_interior"]
+            )
+            manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0
+            night_washes = 0
+        elif emp_shift == "مسائي":
+            auto_bonus = round_money(daily_night_bonus)
+            night_washes = daily_night_washes
+            manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0
+        else:
+            auto_bonus = 0
+            night_washes = 0
+            manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0
+
+        total_bonus = round_money(auto_bonus + manual_bonus)
+        this_month_settled = sum([float(s.amount) for s in settlements if s.name == emp.name])
+        total_deductions_this_month = round_money(emp_draws + emp_penalties + unpaid_deduction + this_month_settled)
+        net_salary = max(0, round_money(b_salary + total_bonus + emp_rewards - total_deductions_this_month))
+
+        rows.append({
+            "name": emp.name,
+            "shift": emp_shift,
+            "basic_salary": round_money(b_salary),
+            "draws": round_money(emp_draws),
+            "loan_installment": round_money(this_month_settled),
+            "penalties": round_money(emp_penalties),
+            "rewards": round_money(emp_rewards),
+            "unpaid_days": unpaid_days,
+            "unpaid_deduction": round_money(unpaid_deduction),
+            "ext_only_washes": ext_only_washes,
+            "ext_int_washes": ext_int_washes,
+            "night_washes": night_washes,
+            "auto_bonus": round_money(auto_bonus),
+            "bonus": round_money(manual_bonus),
+            "total_bonus": total_bonus,
+            "total_deductions": round_money(total_deductions_this_month),
+            "net_salary": round_money(net_salary)
+        })
+    return rows, bonus_rates
+
+@app.post("/api/payroll/lock")
+def lock_month_payroll(start_date: str, end_date: str, db: Session = Depends(get_db)):
+    s_d = datetime.strptime(start_date, "%Y-%m-%d").date()
+    e_d = datetime.strptime(end_date, "%Y-%m-%d").date()
+    month_key = e_d.strftime("%Y-%m")
+    rows, _ = build_live_payroll_table(s_d, e_d, db)
+    db.query(PayrollSnapshot).filter(PayrollSnapshot.month_key == month_key).delete()
+    now_dt = datetime.utcnow()
+    for r in rows:
+        db.add(PayrollSnapshot(
+            month_key=month_key,
+            employee_name=r["name"],
+            shift=r["shift"],
+            basic_salary=r["basic_salary"],
+            auto_bonus=r["auto_bonus"],
+            manual_bonus=r["bonus"],
+            rewards=r["rewards"],
+            draws=r["draws"],
+            loan_installment=r["loan_installment"],
+            penalties=r["penalties"],
+            unpaid_days=r["unpaid_days"],
+            unpaid_deduction=r["unpaid_deduction"],
+            night_washes=r["night_washes"],
+            total_deductions=r["total_deductions"],
+            net_salary=r["net_salary"],
+            closed_at=now_dt
+        ))
+    db.commit()
+    return {"status": "ok", "month_key": month_key, "count": len(rows)}
+
+@app.delete("/api/payroll/lock")
+def unlock_month_payroll(month_key: str, db: Session = Depends(get_db)):
+    mk = month_key.strip()[:7]
+    db.query(PayrollSnapshot).filter(PayrollSnapshot.month_key == mk).delete()
+    db.commit()
+    return {"status": "ok", "month_key": mk}
+
 @app.get("/api/payroll-overview")
 def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(get_db)):
     try:
@@ -1179,17 +1391,12 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
         penalties = db.query(Penalty).filter(Penalty.penalty_date >= s_d, Penalty.penalty_date <= e_d).all()
         leaves = db.query(Leave).filter(Leave.leave_date >= s_d, Leave.leave_date <= e_d).all()
         settlements = db.query(Settlement).filter(Settlement.settlement_date >= s_d, Settlement.settlement_date <= e_d, Settlement.entity_type == "employee").all()
-        done_orders = db.query(Order).filter(Order.booking_date >= s_d, Order.booking_date <= e_d, Order.status == "done").all()
-        
-        bonus_rates = get_bonus_rates(db)
-        manual_bonuses = db.query(PayrollBonus).filter(PayrollBonus.month_key == month_key).all()
-        manual_bonus_map = {mb.employee_name: mb for mb in manual_bonuses}
-        
+
         all_loans = db.query(Expense).filter(Expense.expense_type == "سلفة").order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
         all_loan_settlements = db.query(Settlement).filter(Settlement.entity_type == "employee").order_by(Settlement.settlement_date.desc(), Settlement.id.desc()).all()
 
-        payroll_table, advances_overview = [], []
-
+        # Advances overview (for active employees)
+        advances_overview = []
         for emp in employees:
             b_salary = float(emp.basic_salary or 0)
             daily_rate = b_salary / 30.0 if b_salary > 0 else 0
@@ -1197,39 +1404,8 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
 
             emp_draws = sum([float(e.amount) for e in expenses if e.person_entity == emp.name and e.expense_type == "سحوبات من المرتب"])
             emp_penalties = sum([float(p.amount) for p in penalties if p.employee_name == emp.name and (getattr(p, 'entry_type', None) or 'خصم') == 'خصم'])
-            emp_rewards = sum([float(p.amount) for p in penalties if p.employee_name == emp.name and (getattr(p, 'entry_type', None) or 'خصم') != 'خصم'])
             unpaid_days = len([l for l in leaves if l.employee_name == emp.name and l.leave_type == "على حسابه"])
             unpaid_deduction = unpaid_days * daily_rate
-
-            emp_orders = [o for o in done_orders if (o.assigned_employee or "").strip() == emp.name]
-            ext_only_washes = 0
-            ext_int_washes = 0
-            for o in emp_orders:
-                cat = classify_service_type(getattr(o, 'service_type', None), o.wash_type)
-                if cat == "ext_int":
-                    ext_int_washes += 1
-                elif cat == "ext_only":
-                    ext_only_washes += 1
-
-            mb_row = manual_bonus_map.get(emp.name)
-
-            if emp_shift == "صباحي":
-                auto_bonus = round_money(
-                    ext_only_washes * bonus_rates["bonus_exterior_only"]
-                    + ext_int_washes * bonus_rates["bonus_exterior_interior"]
-                )
-                manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0.0
-                night_washes = 0
-            elif emp_shift == "مسائي":
-                auto_bonus = 0.0
-                night_washes = int(mb_row.night_washes) if (mb_row and getattr(mb_row, 'night_washes', 0)) else int(getattr(emp, 'night_washes', 0) or 0)
-                manual_bonus = round_money(mb_row.manual_bonus) if mb_row else round_money(getattr(emp, 'night_bonus', 0))
-            else:
-                auto_bonus = 0.0
-                night_washes = 0
-                manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0.0
-
-            total_bonus = round_money(auto_bonus + manual_bonus)
 
             init_loan = float(getattr(emp, 'initial_loan_debt', 0) or 0)
             emp_all_loans = [e for e in all_loans if e.person_entity == emp.name]
@@ -1237,15 +1413,12 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
             new_loans_ever = sum([float(e.amount) for e in emp_all_loans])
             total_loan_ever = init_loan + new_loans_ever
             settled_loan_ever = sum([float(s.amount) for s in emp_all_settlements])
-            current_loan_debt = max(0.0, total_loan_ever - settled_loan_ever)
+            current_loan_debt = max(0, round_money(total_loan_ever - settled_loan_ever))
             this_month_settled = sum([float(s.amount) for s in settlements if s.name == emp.name])
-
             total_deductions_this_month = emp_draws + emp_penalties + unpaid_deduction + this_month_settled
-            net_salary = max(0.0, b_salary + total_bonus + emp_rewards - total_deductions_this_month)
-
             draw_ratio = (total_deductions_this_month / b_salary * 100) if b_salary > 0 else 0
             status_color = "green" if draw_ratio <= 35 else ("yellow" if draw_ratio <= 65 else "red")
-            
+
             emp_history = [{
                 "id": e.id,
                 "date": e.expense_date.strftime("%Y-%m-%d"), 
@@ -1279,7 +1452,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
                 "loan_installment": round_money(this_month_settled), 
                 "total_monthly_commitment": round_money(total_deductions_this_month), 
                 "total_loan_debt": round_money(current_loan_debt), 
-                "draw_ratio": int(draw_ratio), 
+                "draw_ratio": int(round(draw_ratio)), 
                 "status_color": status_color, 
                 "last_loan_date": loans_history[0]["date"] if loans_history else "",
                 "last_settlement_date": settlements_history[0]["date"] if settlements_history else "",
@@ -1288,25 +1461,34 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
                 "settlements_history": settlements_history
             })
 
-            payroll_table.append({
-                "name": emp.name,
-                "shift": emp_shift,
-                "basic_salary": round_money(b_salary), 
-                "draws": round_money(emp_draws), 
-                "loan_installment": round_money(this_month_settled), 
-                "penalties": round_money(emp_penalties), 
-                "rewards": round_money(emp_rewards),
-                "unpaid_days": unpaid_days, 
-                "unpaid_deduction": round_money(unpaid_deduction),
-                "ext_only_washes": ext_only_washes,
-                "ext_int_washes": ext_int_washes,
-                "night_washes": night_washes,
-                "auto_bonus": round_money(auto_bonus),
-                "bonus": round_money(manual_bonus),
-                "total_bonus": total_bonus,
-                "total_deductions": round_money(total_deductions_this_month), 
-                "net_salary": round_money(net_salary)
-            })
+        # Check if month_key has a locked PayrollSnapshot
+        snaps = db.query(PayrollSnapshot).filter(PayrollSnapshot.month_key == month_key).order_by(PayrollSnapshot.id.asc()).all()
+        bonus_rates = get_bonus_rates(db)
+        is_locked = len(snaps) > 0
+        closed_at = ""
+        if is_locked:
+            closed_at = snaps[0].closed_at.strftime("%Y-%m-%d %H:%M") if snaps[0].closed_at else ""
+            payroll_table = [{
+                "name": s.employee_name,
+                "shift": s.shift or "",
+                "basic_salary": round_money(s.basic_salary),
+                "draws": round_money(s.draws),
+                "loan_installment": round_money(s.loan_installment),
+                "penalties": round_money(s.penalties),
+                "rewards": round_money(s.rewards),
+                "unpaid_days": int(s.unpaid_days or 0),
+                "unpaid_deduction": round_money(s.unpaid_deduction),
+                "ext_only_washes": 0,
+                "ext_int_washes": 0,
+                "night_washes": int(s.night_washes or 0),
+                "auto_bonus": round_money(s.auto_bonus),
+                "bonus": round_money(s.manual_bonus),
+                "total_bonus": round_money(float(s.auto_bonus or 0) + float(s.manual_bonus or 0)),
+                "total_deductions": round_money(s.total_deductions),
+                "net_salary": round_money(s.net_salary)
+            } for s in snaps]
+        else:
+            payroll_table, bonus_rates = build_live_payroll_table(s_d, e_d, db)
 
         total_all_loans_debt = sum([a["total_loan_debt"] for a in advances_overview])
         total_all_monthly_draws = sum([a["monthly_draws"] for a in advances_overview])
@@ -1315,6 +1497,8 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
 
         return {
             "month_key": month_key,
+            "is_locked": is_locked,
+            "closed_at": closed_at,
             "bonus_rates": bonus_rates,
             "advances_overview": advances_overview, 
             "payroll_table": payroll_table,
@@ -1326,7 +1510,7 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
             }
         }
     except Exception as e:
-        return {"month_key": "", "bonus_rates": {"bonus_exterior_only": 0, "bonus_exterior_interior": 0}, "advances_overview": [], "payroll_table": [], "total_net_payroll": 0, "loans_summary": {"total_outstanding_loans": 0, "total_monthly_draws": 0, "total_monthly_installments": 0}}
+        return {"month_key": "", "is_locked": False, "closed_at": "", "bonus_rates": {"bonus_exterior_only": 0, "bonus_exterior_interior": 0}, "advances_overview": [], "payroll_table": [], "total_net_payroll": 0, "loans_summary": {"total_outstanding_loans": 0, "total_monthly_draws": 0, "total_monthly_installments": 0}}
 
 @app.post("/api/settlements")
 def add_settlement(payload: SettlementIn, db: Session = Depends(get_db)):
@@ -1462,16 +1646,38 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
 
         manual_bonuses = db.query(PayrollBonus).filter(PayrollBonus.month_key == month_key).all()
         mb_map = {mb.employee_name: mb for mb in manual_bonuses}
+        night_logs = db.query(NightShiftLog).filter(NightShiftLog.log_date >= s_d, NightShiftLog.log_date <= e_d).all()
+
+        snaps = db.query(PayrollSnapshot).filter(PayrollSnapshot.month_key == month_key).order_by(PayrollSnapshot.id.asc()).all()
+        snap_map = {s.employee_name: s for s in snaps}
+        is_locked = len(snaps) > 0
+
+        hist_rows = db.query(EmployeeSalaryHistory).order_by(EmployeeSalaryHistory.month_key.asc(), EmployeeSalaryHistory.id.asc()).all()
+        hist_by_emp = {}
+        for hr in hist_rows:
+            hist_by_emp.setdefault(hr.employee_name, []).append(hr)
 
         employees = db.query(Employee).filter(Employee.is_active == True).order_by(Employee.id.asc()).all()
         emp_obj_map = {e.name: e for e in employees}
-        total_salaries_base = sum([float(e.basic_salary or 0) for e in employees])
+
+        if is_locked:
+            total_salaries_base = sum([float(s.basic_salary or 0) for s in snaps])
+        else:
+            total_salaries_base = 0.0
+            for e in employees:
+                res = resolve_emp_for_month(e, month_key, hist_by_emp)
+                if res is not None:
+                    total_salaries_base += res[0]
 
         # Employee Performance Split by Shift
-        emp_names = list(emp_obj_map.keys())
+        emp_names = [s.employee_name for s in snaps] if is_locked else list(emp_obj_map.keys())
         for o in all_orders:
             n = (o.assigned_employee or "").strip()
-            if n and n not in emp_obj_map:
+            if n and n not in emp_names:
+                emp_names.append(n)
+        for nl in night_logs:
+            n = (nl.employee_name or "").strip()
+            if n and n not in emp_names:
                 emp_names.append(n)
         emp_names = list(dict.fromkeys(emp_names))
 
@@ -1486,8 +1692,21 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
 
         for emp_name in emp_names:
             emp_obj = emp_obj_map.get(emp_name)
-            emp_shift = (getattr(emp_obj, 'shift', "") or "") if emp_obj else ""
+            snap_row = snap_map.get(emp_name)
+            if snap_row:
+                emp_shift = (snap_row.shift or "")
+            elif emp_obj:
+                res = resolve_emp_for_month(emp_obj, month_key, hist_by_emp)
+                if res is None:
+                    continue
+                emp_shift = res[1]
+            else:
+                emp_shift = ""
+
             mb_row = mb_map.get(emp_name)
+            emp_night_logs = [nl for nl in night_logs if nl.employee_name == emp_name]
+            daily_night_washes = sum([int(nl.washes_count or 0) for nl in emp_night_logs])
+            daily_night_bonus = sum([float(nl.bonus_amount or 0) for nl in emp_night_logs])
 
             e_orders = [o for o in all_orders if (o.assigned_employee or "").strip() == emp_name]
             e_done = [o for o in e_orders if o.status == "done"]
@@ -1504,22 +1723,34 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                     e_ext_only += 1
 
             if emp_shift == "مسائي":
-                n_washes = int(mb_row.night_washes) if (mb_row and getattr(mb_row, 'night_washes', 0)) else int(getattr(emp_obj, 'night_washes', 0) or 0)
-                n_bonus = round_money(mb_row.manual_bonus) if mb_row else round_money(getattr(emp_obj, 'night_bonus', 0) if emp_obj else 0)
-                total_manual_bonuses += n_bonus
+                if snap_row and daily_night_washes == 0:
+                    n_washes = int(snap_row.night_washes or 0)
+                    n_auto_b = round_money(snap_row.auto_bonus or 0)
+                    n_manual_b = round_money(snap_row.manual_bonus or 0)
+                else:
+                    n_washes = daily_night_washes
+                    n_auto_b = round_money(daily_night_bonus)
+                    n_manual_b = round_money(snap_row.manual_bonus) if snap_row else (round_money(mb_row.manual_bonus) if mb_row else 0)
+                n_bonus = round_money(n_auto_b + n_manual_b)
+                total_auto_bonuses += n_auto_b
+                total_manual_bonuses += n_manual_b
                 night_washes_sum += n_washes
                 night_performance.append({
                     "name": emp_name,
                     "night_washes": n_washes,
                     "bonus": n_bonus,
-                    "share_pct": 0.0
+                    "share_pct": 0
                 })
             else:
-                e_auto_bonus = round_money(
-                    e_ext_only * bonus_rates["bonus_exterior_only"]
-                    + e_ext_int * bonus_rates["bonus_exterior_interior"]
-                ) if emp_shift == "صباحي" else 0.0
-                e_manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0.0
+                if snap_row:
+                    e_auto_bonus = round_money(snap_row.auto_bonus or 0)
+                    e_manual_bonus = round_money(snap_row.manual_bonus or 0)
+                else:
+                    e_auto_bonus = round_money(
+                        e_ext_only * bonus_rates["bonus_exterior_only"]
+                        + e_ext_int * bonus_rates["bonus_exterior_interior"]
+                    ) if emp_shift == "صباحي" else 0
+                    e_manual_bonus = round_money(mb_row.manual_bonus) if mb_row else 0
                 total_auto_bonuses += e_auto_bonus
                 total_manual_bonuses += e_manual_bonus
                 morning_done_sum += len(e_done)
@@ -1533,16 +1764,16 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                     "ext_only_washes": e_ext_only,
                     "ext_int_washes": e_ext_int,
                     "bonus": round_money(e_auto_bonus + e_manual_bonus),
-                    "share_pct": 0.0
+                    "share_pct": 0
                 }
                 if emp_shift == "صباحي" or len(e_orders) > 0:
                     morning_performance.append(row_data)
                 employee_performance.append(row_data)
 
         for m in morning_performance:
-            m["share_pct"] = round((m["done_orders"] / morning_done_sum * 100), 1) if morning_done_sum > 0 else 0.0
+            m["share_pct"] = int(round(m["done_orders"] / morning_done_sum * 100)) if morning_done_sum > 0 else 0
         for n in night_performance:
-            n["share_pct"] = round((n["night_washes"] / night_washes_sum * 100), 1) if night_washes_sum > 0 else 0.0
+            n["share_pct"] = int(round(n["night_washes"] / night_washes_sum * 100)) if night_washes_sum > 0 else 0
 
         morning_performance.sort(key=lambda x: (x["done_orders"], x["ext_int_washes"] + x["ext_only_washes"]), reverse=True)
         night_performance.sort(key=lambda x: x["night_washes"], reverse=True)
@@ -1577,16 +1808,16 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
         ]
 
         total_bonuses_rewards = round_money(total_auto_bonuses + total_manual_bonuses + total_rewards_period)
-        gross_operating_profit = total_rev - total_opex - total_purchases
+        gross_operating_profit = round_money(total_rev - total_opex - total_purchases)
         total_expenses_all = round_money(total_opex + total_purchases + total_salaries_base + total_bonuses_rewards + total_admin)
         net_company_profit = round_money(total_rev - total_expenses_all)
 
         cost_per_wash = round_money(total_opex / total_washes) if total_washes > 0 else 0
         profit_per_wash = round_money((total_rev / total_washes) - cost_per_wash) if total_washes > 0 else 0
-        payroll_ratio = round((total_salaries_base / total_rev * 100), 1) if total_rev > 0 else 0
-        cash_pct = round((cash_rev / total_rev * 100), 1) if total_rev > 0 else 0
-        insta_pct = round((insta_rev / total_rev * 100), 1) if total_rev > 0 else 0
-        profit_margin = round((net_company_profit / total_rev * 100), 1) if total_rev > 0 else 0
+        payroll_ratio = int(round(total_salaries_base / total_rev * 100)) if total_rev > 0 else 0
+        cash_pct = int(round(cash_rev / total_rev * 100)) if total_rev > 0 else 0
+        insta_pct = int(round(insta_rev / total_rev * 100)) if total_rev > 0 else 0
+        profit_margin = int(round(net_company_profit / total_rev * 100)) if total_rev > 0 else 0
 
         categories_summary = [
             {"label": "مصروفات التشغيل", "amount": round_money(total_opex)},
@@ -1597,34 +1828,36 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
 
         all_outflows = {}
         for e in opex_items:
-            key = f"تشغيل: {e.expense_type}"
+            key = (e.expense_type or "أخرى").strip()
             all_outflows[key] = all_outflows.get(key, 0) + float(e.amount)
 
         for p in purchases:
-            key = f"مشتريات/صيانة: {p.category}"
+            key = (p.category or "أخرى").strip()
             all_outflows[key] = all_outflows.get(key, 0) + float(p.amount)
 
         for a in admin_exps:
-            key = f"إداري: {a.category}"
+            key = (a.category or "أخرى").strip()
             all_outflows[key] = all_outflows.get(key, 0) + float(a.amount)
 
         if total_salaries_base > 0:
-            all_outflows["رواتب الموظفين الأساسية"] = total_salaries_base
+            all_outflows["رواتب الموظفين الأساسية"] = all_outflows.get("رواتب الموظفين الأساسية", 0) + total_salaries_base
         if total_bonuses_rewards > 0:
-            all_outflows["البونص والمكافآت والإضافي"] = total_bonuses_rewards
+            all_outflows["البونص والمكافآت والإضافي"] = all_outflows.get("البونص والمكافآت والإضافي", 0) + total_bonuses_rewards
         if total_loans_period > 0:
-            all_outflows["سلف ممنوحة للموظفين"] = total_loans_period
+            all_outflows["سلف ممنوحة للموظفين"] = all_outflows.get("سلف ممنوحة للموظفين", 0) + total_loans_period
         if total_draws_period > 0:
-            all_outflows["سحوبات دورية للموظفين"] = total_draws_period
+            all_outflows["سحوبات دورية للموظفين"] = all_outflows.get("سحوبات دورية للموظفين", 0) + total_draws_period
 
         total_money_spent = sum(all_outflows.values())
+        max_outflow = max(all_outflows.values(), default=0)
 
         outflows_list = []
         for k, v in sorted(all_outflows.items(), key=lambda x: x[1], reverse=True):
             outflows_list.append({
                 "category": k,
                 "amount": round_money(v),
-                "percentage": round((v / total_money_spent * 100), 1) if total_money_spent > 0 else 0
+                "percentage": int(round(v / total_money_spent * 100)) if total_money_spent > 0 else 0,
+                "bar_pct": int(round(v / max_outflow * 100)) if max_outflow > 0 else 0
             })
 
         return {
@@ -1676,51 +1909,79 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
         return {"kpis": {}, "morning_performance": [], "night_performance": [], "employee_performance": [], "categories_summary": [], "daily_trend": [], "outflows_breakdown": []}
 
 @app.post("/api/employees")
-def add_employee(name: str, salary: float = 0.0, initial_loan: float = 0.0, shift: str = "", night_washes: int = 0, night_bonus: float = 0.0, db: Session = Depends(get_db)):
+def add_employee(name: str, salary: float = 0.0, initial_loan: float = 0.0, shift: str = "", night_washes: int = 0, night_bonus: float = 0.0, month_key: Optional[str] = None, db: Session = Depends(get_db)):
     clean_name = name.strip()
     if clean_name:
+        mk = (month_key or date.today().strftime("%Y-%m")).strip()[:7]
+        clean_salary = round_money(salary)
+        clean_shift = shift.strip()
         db.add(Employee(
             name=clean_name,
-            basic_salary=salary,
-            initial_loan_debt=initial_loan,
-            shift=shift.strip(),
+            basic_salary=clean_salary,
+            initial_loan_debt=round_money(initial_loan),
+            shift=clean_shift,
             night_washes=night_washes,
-            night_bonus=night_bonus
+            night_bonus=round_money(night_bonus),
+            created_month=mk
         ))
-        if shift.strip() == "مسائي" and (night_washes or night_bonus):
-            mk = date.today().strftime("%Y-%m")
-            db.add(PayrollBonus(month_key=mk, employee_name=clean_name, manual_bonus=round_money(night_bonus), night_washes=int(night_washes)))
+        db.add(EmployeeSalaryHistory(
+            month_key=mk,
+            employee_name=clean_name,
+            basic_salary=clean_salary,
+            shift=clean_shift
+        ))
         db.commit()
     return {"status": "ok"}
 
 @app.put("/api/employees/{emp_id}")
 def update_emp_salary(emp_id: int, salary: float, initial_loan: Optional[float] = None, shift: Optional[str] = None, night_washes: Optional[int] = None, night_bonus: Optional[float] = None, month_key: Optional[str] = None, db: Session = Depends(get_db)):
     emp = db.query(Employee).get(emp_id)
-    if emp: 
-        emp.basic_salary = salary
+    if emp:
+        cur_mk = (month_key or date.today().strftime("%Y-%m")).strip()[:7]
+        prev_mk = (datetime.strptime(cur_mk + "-01", "%Y-%m-%d").date() - timedelta(days=1)).strftime("%Y-%m")
+        old_salary = round_money(emp.basic_salary or 0)
+        old_shift = (getattr(emp, 'shift', "") or "").strip()
+        new_salary = round_money(salary)
+        new_shift = shift.strip() if shift is not None else old_shift
+        c_m = (getattr(emp, 'created_month', "") or "").strip()
+
+        if (new_salary != old_salary or new_shift != old_shift) and (not c_m or c_m <= prev_mk):
+            prev_hist = db.query(EmployeeSalaryHistory).filter(
+                EmployeeSalaryHistory.employee_name == emp.name,
+                EmployeeSalaryHistory.month_key == prev_mk
+            ).first()
+            if not prev_hist:
+                db.add(EmployeeSalaryHistory(
+                    month_key=prev_mk,
+                    employee_name=emp.name,
+                    basic_salary=old_salary,
+                    shift=old_shift
+                ))
+
+        cur_hist = db.query(EmployeeSalaryHistory).filter(
+            EmployeeSalaryHistory.employee_name == emp.name,
+            EmployeeSalaryHistory.month_key == cur_mk
+        ).first()
+        if cur_hist:
+            cur_hist.basic_salary = new_salary
+            cur_hist.shift = new_shift
+        else:
+            db.add(EmployeeSalaryHistory(
+                month_key=cur_mk,
+                employee_name=emp.name,
+                basic_salary=new_salary,
+                shift=new_shift
+            ))
+
+        emp.basic_salary = new_salary
         if initial_loan is not None:
-            emp.initial_loan_debt = initial_loan
+            emp.initial_loan_debt = round_money(initial_loan)
         if shift is not None:
-            emp.shift = shift.strip()
+            emp.shift = new_shift
         if night_washes is not None:
             emp.night_washes = int(night_washes)
         if night_bonus is not None:
             emp.night_bonus = round_money(night_bonus)
-        if (emp.shift or "") == "مسائي" and (night_washes is not None or night_bonus is not None):
-            mk = (month_key or date.today().strftime("%Y-%m")).strip()[:7]
-            pb = db.query(PayrollBonus).filter(PayrollBonus.month_key == mk, PayrollBonus.employee_name == emp.name).first()
-            if pb:
-                if night_washes is not None:
-                    pb.night_washes = int(night_washes)
-                if night_bonus is not None:
-                    pb.manual_bonus = round_money(night_bonus)
-            else:
-                db.add(PayrollBonus(
-                    month_key=mk,
-                    employee_name=emp.name,
-                    manual_bonus=round_money(emp.night_bonus or 0),
-                    night_washes=int(emp.night_washes or 0)
-                ))
         db.commit()
     return {"status": "ok"}
 
