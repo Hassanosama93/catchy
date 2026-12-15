@@ -134,7 +134,7 @@ class CompanyRevenue(Base):
     revenue_date = Column(Date, nullable=False)
     category = Column(String, nullable=False)
     amount = Column(Numeric(10, 2), nullable=False)
-    payment_method = Column(String, default="كاش")
+    payment_method = Column(String, default="InstaPay")
     description = Column(String, nullable=True)
 
 class Penalty(Base):
@@ -464,18 +464,18 @@ class ExpenseIn(BaseModel):
     amount: float
     description: Optional[str] = ""
 
-class CompanyRevenueIn(BaseModel):
-    revenue_date: str
-    category: str
-    amount: float
-    payment_method: Optional[str] = "كاش"
-    description: Optional[str] = ""
-
 class AdminExpenseIn(BaseModel):
     expense_date: str
     category: str
     amount: float
     payment_method: Optional[str] = "حساب بنكي"
+    description: Optional[str] = ""
+
+class CompanyRevenueIn(BaseModel):
+    revenue_date: str
+    category: str
+    amount: float
+    payment_method: Optional[str] = "InstaPay"
     description: Optional[str] = ""
 
 class PenaltyIn(BaseModel):
@@ -1012,7 +1012,6 @@ def add_penalty(payload: PenaltyIn, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "ok"}
 
-# مسار تعديل الخصم أو المكافأة
 @app.put("/api/penalties/{penalty_id}")
 def update_penalty(penalty_id: int, payload: PenaltyIn, db: Session = Depends(get_db)):
     p = db.query(Penalty).get(penalty_id)
@@ -1084,6 +1083,8 @@ def delete_admin_expense(item_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "ok"}
 
+# ==================== قسم الإيرادات الإضافية للشركة ====================
+
 @app.get("/api/revenues")
 def get_revenues(start_date: Optional[str] = None, end_date: Optional[str] = None, db: Session = Depends(get_db)):
     q = db.query(CompanyRevenue).order_by(CompanyRevenue.revenue_date.desc(), CompanyRevenue.id.desc())
@@ -1097,7 +1098,7 @@ def get_revenues(start_date: Optional[str] = None, end_date: Optional[str] = Non
         "date": r.revenue_date.strftime("%Y-%m-%d"),
         "category": r.category,
         "amount": round_money(r.amount),
-        "payment_method": r.payment_method or "كاش",
+        "payment_method": r.payment_method or "InstaPay",
         "description": r.description or ""
     } for r in items]
 
@@ -1106,11 +1107,24 @@ def add_revenue(payload: CompanyRevenueIn, db: Session = Depends(get_db)):
     t_d = datetime.strptime(payload.revenue_date, "%Y-%m-%d").date()
     db.add(CompanyRevenue(
         revenue_date=t_d,
-        category=payload.category.strip() or "إيراد عام",
+        category=payload.category.strip(),
         amount=round_money(payload.amount),
-        payment_method=payload.payment_method or "كاش",
+        payment_method=(payload.payment_method or "InstaPay").strip(),
         description=payload.description or ""
     ))
+    db.commit()
+    return {"status": "ok"}
+
+@app.put("/api/revenues/{item_id}")
+def update_revenue(item_id: int, payload: CompanyRevenueIn, db: Session = Depends(get_db)):
+    r = db.query(CompanyRevenue).get(item_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="السجل غير موجود")
+    r.revenue_date = datetime.strptime(payload.revenue_date, "%Y-%m-%d").date()
+    r.category = payload.category.strip()
+    r.amount = round_money(payload.amount)
+    r.payment_method = (payload.payment_method or "InstaPay").strip()
+    r.description = payload.description or ""
     db.commit()
     return {"status": "ok"}
 
@@ -1148,7 +1162,6 @@ def add_leave(payload: LeaveIn, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "ok"}
 
-# مسار تعديل الإجازة
 @app.put("/api/leaves/{leave_id}")
 def update_leave(leave_id: int, payload: LeaveIn, db: Session = Depends(get_db)):
     l = db.query(Leave).get(leave_id)
@@ -1236,7 +1249,6 @@ def set_manual_bonus(payload: ManualBonusIn, db: Session = Depends(get_db)):
             night_washes=int(payload.night_washes or 0),
             notes=payload.notes or ""
         ))
-    # Sync Employee night fields if current month and employee is night shift
     emp = db.query(Employee).filter(Employee.name == emp_name).first()
     if emp and (getattr(emp, 'shift', "") or "") == "مسائي":
         emp.night_bonus = round_money(payload.manual_bonus)
@@ -1447,7 +1459,6 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
         all_loans = db.query(Expense).filter(Expense.expense_type == "سلفة").order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
         all_loan_settlements = db.query(Settlement).filter(Settlement.entity_type == "employee").order_by(Settlement.settlement_date.desc(), Settlement.id.desc()).all()
 
-        # Advances overview (for active employees)
         advances_overview = []
         for emp in employees:
             b_salary = float(emp.basic_salary or 0)
@@ -1513,7 +1524,6 @@ def get_payroll_overview(start_date: str, end_date: str, db: Session = Depends(g
                 "settlements_history": settlements_history
             })
 
-        # Check if month_key has a locked PayrollSnapshot
         snaps = db.query(PayrollSnapshot).filter(PayrollSnapshot.month_key == month_key).order_by(PayrollSnapshot.id.asc()).all()
         bonus_rates = get_bonus_rates(db)
         is_locked = len(snaps) > 0
@@ -1660,10 +1670,18 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
 
         cash_rev = sum([float(o.price) for o in collected_orders if o.payment_method == PaymentMethod.cash])
         insta_rev = sum([float(o.price) for o in collected_orders if o.payment_method == PaymentMethod.insta])
-                other_revs = db.query(CompanyRevenue).filter(CompanyRevenue.revenue_date >= s_d, CompanyRevenue.revenue_date <= e_d).all()
-        total_other_rev = sum([float(r.amount) for r in other_revs])
         orders_rev = cash_rev + insta_rev
-        total_rev = orders_rev + total_other_rev
+
+        # الإيرادات الإضافية للشركة (اشتراكات الصبح، اشتراكات بليل، غسالات كيماوي)
+        extra_revs = db.query(CompanyRevenue).filter(CompanyRevenue.revenue_date >= s_d, CompanyRevenue.revenue_date <= e_d).all()
+        morning_subs_rev = sum([float(r.amount) for r in extra_revs if r.category == "اشتراكات الصبح"])
+        night_subs_rev = sum([float(r.amount) for r in extra_revs if r.category == "اشتراكات بليل"])
+        chemical_washes_rev = sum([float(r.amount) for r in extra_revs if r.category == "غسالات كيماوي"])
+        other_extra_rev = sum([float(r.amount) for r in extra_revs if r.category not in ["اشتراكات الصبح", "اشتراكات بليل", "غسالات كيماوي"]])
+        total_extra_rev = morning_subs_rev + night_subs_rev + chemical_washes_rev + other_extra_rev
+
+        total_rev = orders_rev + total_extra_rev
+
         done_cash_rev = sum([float(o.price) for o in done_orders if o.payment_method == PaymentMethod.cash])
         done_insta_rev = sum([float(o.price) for o in done_orders if o.payment_method == PaymentMethod.insta])
         pending_collection_amount = sum([float(o.price) for o in pending_collection_orders])
@@ -1723,7 +1741,6 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                 if res is not None:
                     total_salaries_base += res[0]
 
-        # Employee Performance Split by Shift
         emp_names = [s.employee_name for s in snaps] if is_locked else list(emp_obj_map.keys())
         for o in all_orders:
             n = (o.assigned_employee or "").strip()
@@ -1837,7 +1854,7 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
         for o in all_orders:
             d_str = o.booking_date.strftime("%Y-%m-%d")
             if d_str not in daily_map:
-                daily_map[d_str] = {"date": d_str, "cash": 0.0, "insta": 0.0, "total": 0.0, "done_count": 0, "collected_count": 0}
+                daily_map[d_str] = {"date": d_str, "cash": 0.0, "insta": 0.0, "extra": 0.0, "total": 0.0, "done_count": 0, "collected_count": 0}
             if o.status == "done":
                 daily_map[d_str]["done_count"] += 1
                 if o.is_collected:
@@ -1849,11 +1866,20 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                         daily_map[d_str]["insta"] += p_val
                     daily_map[d_str]["total"] += p_val
 
+        for r in extra_revs:
+            d_str = r.revenue_date.strftime("%Y-%m-%d")
+            if d_str not in daily_map:
+                daily_map[d_str] = {"date": d_str, "cash": 0.0, "insta": 0.0, "extra": 0.0, "total": 0.0, "done_count": 0, "collected_count": 0}
+            r_val = float(r.amount)
+            daily_map[d_str]["extra"] += r_val
+            daily_map[d_str]["total"] += r_val
+
         daily_trend = [
             {
                 "date": k,
                 "cash": round_money(v["cash"]),
                 "insta": round_money(v["insta"]),
+                "extra": round_money(v["extra"]),
                 "total": round_money(v["total"]),
                 "done_count": v["done_count"],
                 "collected_count": v["collected_count"]
@@ -1867,11 +1893,30 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
         net_company_profit = round_money(total_rev - total_expenses_all)
 
         cost_per_wash = round_money(total_opex / total_washes) if total_washes > 0 else 0
-        profit_per_wash = round_money((total_rev / total_washes) - cost_per_wash) if total_washes > 0 else 0
+        profit_per_wash = round_money((orders_rev / total_washes) - cost_per_wash) if total_washes > 0 else 0
         payroll_ratio = int(round(total_salaries_base / total_rev * 100)) if total_rev > 0 else 0
-        cash_pct = int(round(cash_rev / total_rev * 100)) if total_rev > 0 else 0
-        insta_pct = int(round(insta_rev / total_rev * 100)) if total_rev > 0 else 0
+        cash_pct = int(round(cash_rev / orders_rev * 100)) if orders_rev > 0 else 0
+        insta_pct = int(round(insta_rev / orders_rev * 100)) if orders_rev > 0 else 0
         profit_margin = int(round(net_company_profit / total_rev * 100)) if total_rev > 0 else 0
+
+        rev_sources = [
+            ("إيرادات الأوردرات (كاش)", cash_rev),
+            ("إيرادات الأوردرات (InstaPay)", insta_rev),
+            ("اشتراكات الصبح", morning_subs_rev),
+            ("اشتراكات بليل", night_subs_rev),
+            ("غسالات كيماوي", chemical_washes_rev),
+        ]
+        if other_extra_rev > 0:
+            rev_sources.append(("إيرادات أخرى", other_extra_rev))
+        max_rev_src = max([amt for _, amt in rev_sources], default=0)
+        revenues_breakdown = []
+        for label, amt in rev_sources:
+            revenues_breakdown.append({
+                "category": label,
+                "amount": round_money(amt),
+                "percentage": int(round(amt / total_rev * 100)) if total_rev > 0 else 0,
+                "bar_pct": int(round(amt / max_rev_src * 100)) if max_rev_src > 0 else 0
+            })
 
         categories_summary = [
             {"label": "مصروفات التشغيل", "amount": round_money(total_opex)},
@@ -1916,9 +1961,12 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
 
         return {
             "kpis": {
-                "total_revenue": round_money(total_rev), 
+                "total_revenue": round_money(total_rev),
                 "orders_revenue": round_money(orders_rev),
-                "other_revenue": round_money(total_other_rev),
+                "extra_revenue": round_money(total_extra_rev),
+                "morning_subs_revenue": round_money(morning_subs_rev),
+                "night_subs_revenue": round_money(night_subs_rev),
+                "chemical_washes_revenue": round_money(chemical_washes_rev),
                 "cash_revenue": round_money(cash_rev), 
                 "insta_revenue": round_money(insta_rev),
                 "cash_pct": cash_pct,
@@ -1937,7 +1985,7 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
                 "ext_only_washes": ext_only_total,
                 "ext_int_washes": ext_int_total,
                 "night_washes_total": night_washes_sum,
-                "avg_order_value": round_money(total_rev / total_washes) if total_washes > 0 else 0,
+                "avg_order_value": round_money(orders_rev / total_washes) if total_washes > 0 else 0,
                 "total_opex": round_money(total_opex), 
                 "total_purchases": round_money(total_purchases), 
                 "total_admin": round_money(total_admin),
@@ -1959,10 +2007,11 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
             "employee_performance": employee_performance,
             "categories_summary": categories_summary,
             "daily_trend": daily_trend,
+            "revenues_breakdown": revenues_breakdown,
             "outflows_breakdown": outflows_list
         }
     except Exception as e:
-        return {"kpis": {}, "morning_performance": [], "night_performance": [], "employee_performance": [], "categories_summary": [], "daily_trend": [], "outflows_breakdown": []}
+        return {"kpis": {}, "morning_performance": [], "night_performance": [], "employee_performance": [], "categories_summary": [], "daily_trend": [], "revenues_breakdown": [], "outflows_breakdown": []}
 
 @app.post("/api/employees")
 def add_employee(name: str, salary: float = 0.0, initial_loan: float = 0.0, shift: str = "", night_washes: int = 0, night_bonus: float = 0.0, month_key: Optional[str] = None, db: Session = Depends(get_db)):
