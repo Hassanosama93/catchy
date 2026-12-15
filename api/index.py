@@ -128,6 +128,15 @@ class AdminExpense(Base):
     payment_method = Column(String, default="حساب بنكي")
     description = Column(String, nullable=True)
 
+class CompanyRevenue(Base):
+    __tablename__ = 'company_revenues'
+    id = Column(Integer, primary_key=True)
+    revenue_date = Column(Date, nullable=False)
+    category = Column(String, nullable=False)
+    amount = Column(Numeric(10, 2), nullable=False)
+    payment_method = Column(String, default="كاش")
+    description = Column(String, nullable=True)
+
 class Penalty(Base):
     __tablename__ = 'penalties'
     id = Column(Integer, primary_key=True)
@@ -453,6 +462,13 @@ class ExpenseIn(BaseModel):
     person_entity: str
     expense_type: str
     amount: float
+    description: Optional[str] = ""
+
+class CompanyRevenueIn(BaseModel):
+    revenue_date: str
+    category: str
+    amount: float
+    payment_method: Optional[str] = "كاش"
     description: Optional[str] = ""
 
 class AdminExpenseIn(BaseModel):
@@ -1068,6 +1084,42 @@ def delete_admin_expense(item_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "ok"}
 
+@app.get("/api/revenues")
+def get_revenues(start_date: Optional[str] = None, end_date: Optional[str] = None, db: Session = Depends(get_db)):
+    q = db.query(CompanyRevenue).order_by(CompanyRevenue.revenue_date.desc(), CompanyRevenue.id.desc())
+    if start_date and end_date:
+        s_d = datetime.strptime(start_date, "%Y-%m-%d").date()
+        e_d = datetime.strptime(end_date, "%Y-%m-%d").date()
+        q = q.filter(CompanyRevenue.revenue_date >= s_d, CompanyRevenue.revenue_date <= e_d)
+    items = q.all()
+    return [{
+        "id": r.id,
+        "date": r.revenue_date.strftime("%Y-%m-%d"),
+        "category": r.category,
+        "amount": round_money(r.amount),
+        "payment_method": r.payment_method or "كاش",
+        "description": r.description or ""
+    } for r in items]
+
+@app.post("/api/revenues")
+def add_revenue(payload: CompanyRevenueIn, db: Session = Depends(get_db)):
+    t_d = datetime.strptime(payload.revenue_date, "%Y-%m-%d").date()
+    db.add(CompanyRevenue(
+        revenue_date=t_d,
+        category=payload.category.strip() or "إيراد عام",
+        amount=round_money(payload.amount),
+        payment_method=payload.payment_method or "كاش",
+        description=payload.description or ""
+    ))
+    db.commit()
+    return {"status": "ok"}
+
+@app.delete("/api/revenues/{item_id}")
+def delete_revenue(item_id: int, db: Session = Depends(get_db)):
+    db.query(CompanyRevenue).filter(CompanyRevenue.id == item_id).delete()
+    db.commit()
+    return {"status": "ok"}
+
 @app.get("/api/leaves")
 def get_leaves(start_date: Optional[str] = None, end_date: Optional[str] = None, db: Session = Depends(get_db)):
     q = db.query(Leave).order_by(Leave.leave_date.desc(), Leave.id.desc())
@@ -1608,8 +1660,10 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
 
         cash_rev = sum([float(o.price) for o in collected_orders if o.payment_method == PaymentMethod.cash])
         insta_rev = sum([float(o.price) for o in collected_orders if o.payment_method == PaymentMethod.insta])
-        total_rev = cash_rev + insta_rev
-
+                other_revs = db.query(CompanyRevenue).filter(CompanyRevenue.revenue_date >= s_d, CompanyRevenue.revenue_date <= e_d).all()
+        total_other_rev = sum([float(r.amount) for r in other_revs])
+        orders_rev = cash_rev + insta_rev
+        total_rev = orders_rev + total_other_rev
         done_cash_rev = sum([float(o.price) for o in done_orders if o.payment_method == PaymentMethod.cash])
         done_insta_rev = sum([float(o.price) for o in done_orders if o.payment_method == PaymentMethod.insta])
         pending_collection_amount = sum([float(o.price) for o in pending_collection_orders])
@@ -1863,6 +1917,8 @@ def get_company_bi(start_date: str, end_date: str, db: Session = Depends(get_db)
         return {
             "kpis": {
                 "total_revenue": round_money(total_rev), 
+                "orders_revenue": round_money(orders_rev),
+                "other_revenue": round_money(total_other_rev),
                 "cash_revenue": round_money(cash_rev), 
                 "insta_revenue": round_money(insta_rev),
                 "cash_pct": cash_pct,
